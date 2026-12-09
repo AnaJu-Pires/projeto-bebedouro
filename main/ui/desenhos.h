@@ -22,8 +22,9 @@ void desenho_carinha(int cx, int cy, int r, expressao_t expressao, uint32_t quad
 // gelada = desenha cubos de gelo boiando.
 void desenho_copo(int x, int y, int nivel_pct, bool gelada, uint32_t quadro);
 
-// Bico (torneira) com água caindo até y_fim. intensidade 0..4 (4 = fio contínuo)
-void desenho_gotejando(int x, int y_bico, int y_fim, uint32_t quadro, int intensidade);
+// Bico (torneira) com água caindo até y_fim. vazao_pct 0..100: mais vazão = água descendo
+// mais rápido e mais gotas; a partir de 75 % vira um fio contínuo. 0 = só o bico.
+void desenho_gotejando(int x, int y_bico, int y_fim, uint32_t quadro, int vazao_pct);
 
 // Termômetro vertical (x, y = topo), altura h, preenchido em pct
 void desenho_termometro(int x, int y, int h, int pct);

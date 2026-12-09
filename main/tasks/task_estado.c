@@ -5,7 +5,8 @@
  * Aperiódica: dorme na fila_eventos (até params->periodo_ms) e acorda quando chega um
  * evento dos botões, da chave DIP ou da UART. A cada volta também:
  *   - pega a leitura mais nova do DHT11 na fila_dht;
- *   - conta o tempo servindo e para sozinha no tempo máximo;
+ *   - soma a água que caiu no copo (PWM real da válvula x tempo) e para quando ele enche;
+ *   - conta o tempo servindo e para sozinha no tempo máximo (segurança);
  *   - devolve as páginas de informação para a tela principal depois de 20 s.
  *
  * Esta task NUNCA escreve em GPIO: só decide o estado. Quem aplica nos pinos são as tasks
@@ -13,8 +14,9 @@
  *
  *   DESLIGADO --DIP ON--> PARADO --BT1--> AGUA_NATURAL --BT1--> PARADO
  *                         PARADO --BT2--> AGUA_GELADA  --BT2--> PARADO
- *                         AGUA_NATURAL --BT2--> AGUA_GELADA (troca direto, como no original)
+ *                         AGUA_NATURAL --BT2--> AGUA_GELADA (troca direto, MESMO copo)
  *                         AGUA_GELADA  --BT1--> AGUA_NATURAL
+ *                         copo cheio --> PARADO
  *                         servindo há 60 s --> PARADO (segurança)
  *   qualquer estado --DIP OFF--> DESLIGADO
  */
@@ -47,14 +49,21 @@ static void encerrar_servico(void)
 
 static void servir(estado_sistema_t agua)
 {
-    encerrar_servico();                 // se estava servindo a outra, fecha a conta dela
-    sistema.estado            = agua;
-    sistema.pagina            = PAG_PRINCIPAL;
-    sistema.servindo_desde_ms = agora_ms();
+    // Trocar de natural para gelada (ou o contrário) continua enchendo o MESMO copo:
+    // não zera o tempo, o nível do copo nem o limite de segurança.
+    bool trocando = sistema.estado == ESTADO_AGUA_NATURAL || sistema.estado == ESTADO_AGUA_GELADA;
+    sistema.estado = agua;
+    sistema.pagina = PAG_PRINCIPAL;
+    if (!trocando) {                    // copo novo
+        sistema.servindo_desde_ms = agora_ms();
+        sistema.servindo_s        = 0;
+        sistema.copo_ml           = 0;
+    }
     if (agua == ESTADO_AGUA_NATURAL) sistema.servidos_natural++;
     else                             sistema.servidos_gelada++;
-    printf(">>> Agua %s selecionada! (vazao %d%%)\n",
-           agua == ESTADO_AGUA_NATURAL ? "NATURAL" : "GELADA", sistema.vazao_pct);
+    printf(">>> Agua %s %s! (vazao %d%%, copo %.0f ml)\n",
+           agua == ESTADO_AGUA_NATURAL ? "NATURAL" : "GELADA",
+           trocando ? "(troca no mesmo copo)" : "selecionada", sistema.vazao_pct, sistema.copo_ml);
 }
 
 static void parar(void)
@@ -136,6 +145,7 @@ void task_estado(void *pvParameters)
     // Espera o app_main terminar de criar todas as tasks (Task Notification)
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     printf("[task_estado] Todas as tasks criadas. Maquina de estados rodando.\n");
+    int64_t volta_anterior_ms = agora_ms();
 
     while (1) {
         evento_t evt;
@@ -147,6 +157,11 @@ void task_estado(void *pvParameters)
         // Leitura nova do DHT11? (fila com struct, sem esperar)
         leitura_dht_t leitura;
         bool chegou_dht = xQueueReceive(fila_dht, &leitura, 0) == pdTRUE;
+
+        // A task é aperiódica (acorda por evento OU a cada periodo_ms): mede o tempo real
+        int64_t agora = agora_ms();
+        float dt_s = (agora - volta_anterior_ms) / 1000.0f;
+        volta_anterior_ms = agora;
 
         bool mudou = false;
         xSemaphoreTake(mutex_sistema, portMAX_DELAY);
@@ -160,8 +175,17 @@ void task_estado(void *pvParameters)
         }
 
         if (sistema.estado == ESTADO_AGUA_NATURAL || sistema.estado == ESTADO_AGUA_GELADA) {
-            sistema.servindo_s = (int)((agora_ms() - sistema.servindo_desde_ms) / 1000);
-            if (sistema.servindo_s >= (int)params->tempo_max_servindo_s) {
+            sistema.servindo_s = (int)((agora - sistema.servindo_desde_ms) / 1000);
+            // Água no copo = PWM aplicado na válvula (com a rampa) x tempo.
+            // Mais vazão no POT -> mais PWM -> o copo enche mais rápido.
+            sistema.copo_ml += sistema.bomba_duty / 100.0f * VAZAO_MAX_ML_POR_S * dt_s;
+            if (sistema.copo_ml >= COPO_ML) {
+                sistema.copo_ml = COPO_ML;
+                parar();
+                avisar("Copo cheio!");
+                tocar_som(SOM_COPO_CHEIO);
+                mudou = true;
+            } else if (sistema.servindo_s >= (int)params->tempo_max_servindo_s) {
                 parar();
                 avisar("Tempo maximo: parou");
                 tocar_som(SOM_TEMPO_MAXIMO);

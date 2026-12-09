@@ -29,6 +29,7 @@ static const ritmo_t ritmos[] = {
     [SOM_PARAR]         = RITMO({250, 0}),
     [SOM_TEMPO_MAXIMO]  = RITMO({200, 120}, {200, 120}, {200, 0}),
     [SOM_GELADA_PRONTA] = RITMO({70, 70}, {70, 70}, {250, 0}),
+    [SOM_COPO_CHEIO]    = RITMO({80, 60}, {80, 60}, {300, 0}),
 };
 
 void task_buzzer(void *pvParameters)

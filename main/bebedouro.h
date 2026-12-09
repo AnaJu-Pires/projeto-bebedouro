@@ -72,6 +72,7 @@ typedef enum {
     SOM_PARAR,
     SOM_TEMPO_MAXIMO,
     SOM_GELADA_PRONTA,
+    SOM_COPO_CHEIO,
 } som_t;
 
 // ---------------- estrutura compartilhada (protegida por mutex_sistema) ----------------
@@ -81,7 +82,8 @@ typedef struct {
     pagina_t         pagina;
     int64_t          pagina_desde_ms;
     int64_t          servindo_desde_ms;
-    int              servindo_s;          // há quantos segundos está servindo
+    int              servindo_s;          // há quantos segundos está servindo (este copo)
+    float            copo_ml;             // água que já caiu no copo atual
     uint32_t         servidos_natural;    // quantas vezes serviu cada tipo
     uint32_t         servidos_gelada;
     uint32_t         segundos_servindo;   // tempo total com a válvula aberta

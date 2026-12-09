@@ -152,22 +152,29 @@ void desenho_copo(int x, int y, int nivel_pct, bool gelada, uint32_t quadro){
     }
 }
 
-void desenho_gotejando(int x, int y_bico, int y_fim, uint32_t quadro, int intensidade){
+void desenho_gotejando(int x, int y_bico, int y_fim, uint32_t quadro, int vazao_pct){
     // Bico da torneira do bebedouro
     oled_retangulo_cheio(x - 5, y_bico - 4, 11, 3, true);
     oled_retangulo_cheio(x - 2, y_bico - 1, 5, 2, true);
 
     int altura = y_fim - y_bico - 2;
-    if (altura <= 0) return;
-    if (intensidade >= 4) {
-        // vazão alta: fio contínuo de água
+    if (altura <= 0 || vazao_pct <= 0) return;
+    if (vazao_pct > 100) vazao_pct = 100;
+
+    // Quanto maior a vazão, mais rápido a água desce: 1 px/quadro (1 %) até 6 px/quadro (100 %)
+    uint32_t descida = quadro * (uint32_t)(1 + vazao_pct * 5 / 100);
+
+    if (vazao_pct >= 75) {
+        // vazão alta: fio contínuo de água; as falhas descem na velocidade da água
+        int fase = (int)(descida % 7);
         for (int yy = y_bico + 1; yy < y_fim; yy++) {
-            if ((yy + quadro) % 7 != 0) oled_pixel(x, yy, true);
+            if ((yy - fase + 7) % 7 != 0) oled_pixel(x, yy, true);
         }
         return;
     }
-    for (int k = 0; k <= intensidade; k++) {
-        int yy = y_bico + 2 + (int)((quadro * 3 + k * altura / (intensidade + 1)) % altura);
+    int gotas = 2 + vazao_pct * 3 / 100;   // 2 a 4 gotas no ar
+    for (int k = 0; k < gotas; k++) {
+        int yy = y_bico + 2 + (int)((descida + (uint32_t)(k * altura / gotas)) % (uint32_t)altura);
         oled_pixel(x, yy, true);
         oled_pixel(x, yy + 1, true);
     }

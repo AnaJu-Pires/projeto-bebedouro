@@ -27,11 +27,12 @@ static void enviar_status(bool cabecalho)
     copiar_sistema(&s);
     char linha[128];
     if (cabecalho) {
-        enviar("t_ms;estado;vazao_pct;pwm_pct;amb_C;umid_pct;gelada_C;rele;servindo_s\r\n");
+        enviar("t_ms;estado;vazao_pct;pwm_pct;amb_C;umid_pct;gelada_C;rele;servindo_s;copo_ml\r\n");
     }
-    snprintf(linha, sizeof(linha), "%lld;%s;%d;%d;%d;%d;%.1f;%d;%d\r\n",
+    snprintf(linha, sizeof(linha), "%lld;%s;%d;%d;%d;%d;%.1f;%d;%d;%d\r\n",
              (long long)agora_ms(), estado_nome(s.estado), s.vazao_pct, s.bomba_duty,
-             s.temp_ambiente_c, s.umidade_pct, s.temp_gelada_c, s.rele_ligado, s.servindo_s);
+             s.temp_ambiente_c, s.umidade_pct, s.temp_gelada_c, s.rele_ligado, s.servindo_s,
+             (int)s.copo_ml);
     enviar(linha);
 
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);

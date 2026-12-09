@@ -20,8 +20,16 @@
 #define VAZAO_MEIO_PERIODO_MIN_MS  80    // vazão 100 %: LED pisca rápido
 #define VAZAO_MINIMA_PCT           1     // abaixo disso a válvula fica fechada
 
+// ---------------- copo ----------------
+// O copo enche conforme a água que a válvula deixa passar (PWM do J5): quanto MAIOR a
+// vazão, MAIS RÁPIDO ele enche. Com 20 ml/s a 100 %: copo cheio em 10 s; a 50 %, em 20 s.
+#define COPO_ML                    200     // para sozinho quando o copo enche
+#define VAZAO_MAX_ML_POR_S         20.0f   // ml por segundo com o PWM em 100 %
+
 // ---------------- segurança ----------------
-#define TEMPO_MAX_SERVINDO_S       60    // para sozinho depois de 60 s (evita transbordar o copo)
+// Com vazão muito baixa o copo demora a encher; este limite garante que a válvula
+// nunca fica aberta mais que 60 s seguidos (trocar de água NÃO zera esta conta).
+#define TEMPO_MAX_SERVINDO_S       60
 
 // ---------------- refrigeração (relé K1 = compressor / pastilha) ----------------
 // A placa não tem sensor dentro do reservatório, então a temperatura da água gelada é

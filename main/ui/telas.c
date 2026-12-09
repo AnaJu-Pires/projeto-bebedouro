@@ -91,7 +91,7 @@ static void texto_temp_agua(char *txt, size_t tam, const dados_compartilhados_t 
 
 void tela_abertura(uint32_t quadro){
     int pct = limitar((int)quadro * 5, 0, 100);
-    desenho_gotejando(64, 4, 6 + 26 - pct * 22 / 100, quadro, pct < 100 ? 4 : 0);
+    desenho_gotejando(64, 4, 6 + 26 - pct * 22 / 100, quadro, pct < 100 ? 100 : 0);
     desenho_copo(54, 6, pct, false, quadro);
     oled_texto_centralizado(36, "BEBEDOURO", 2, true);
     oled_texto_centralizado(55, "FreeRTOS + ESP32", 1, true);
@@ -148,12 +148,13 @@ static void tela_servindo(const dados_compartilhados_t *s, uint32_t quadro){
     bool gelada = s->estado == ESTADO_AGUA_GELADA;
     topo(s, gelada ? "AGUA GELADA" : "AGUA NATURAL", NULL);
 
-    // Torneira + copo à esquerda. O copo enche com o tempo até o limite de segurança.
+    // Torneira + copo à esquerda. O copo enche com a água que passou pela válvula:
+    // mais vazão = água caindo mais rápido e copo enchendo mais rápido.
     const int copo_x = 4, copo_y = 26, bico_x = 14, bico_y = 15;
     bool aberta = s->vazao_pct >= VAZAO_MINIMA_PCT;
-    int intensidade = aberta ? 1 + s->vazao_pct * 3 / 100 : 0;
-    int nivel = s->servindo_s * 100 / TEMPO_MAX_SERVINDO_S;
-    desenho_gotejando(bico_x, bico_y, copo_y + 24 - nivel * 22 / 100, quadro, intensidade);
+    int nivel = (int)(s->copo_ml * 100 / COPO_ML);
+    desenho_gotejando(bico_x, bico_y, copo_y + 24 - nivel * 22 / 100, quadro,
+                      aberta ? s->vazao_pct : 0);
     desenho_copo(copo_x, copo_y, nivel, gelada, quadro);
 
     // Temperatura da água que está saindo (grande)
@@ -164,7 +165,7 @@ static void tela_servindo(const dados_compartilhados_t *s, uint32_t quadro){
     snprintf(txt, sizeof(txt), "Vazao %d%%", s->vazao_pct);
     oled_texto(36, 30, txt, 1, true);
     desenho_barra(36, 38, OLED_LARGURA - 36, 6, s->vazao_pct);
-    snprintf(txt, sizeof(txt), "Tempo %d/%ds", s->servindo_s, TEMPO_MAX_SERVINDO_S);
+    snprintf(txt, sizeof(txt), "Copo %d/%dml", (int)s->copo_ml, COPO_ML);
     oled_texto(36, 46, txt, 1, true);
 
     if (!aberta) rodape(s, "Gire o POT: vazao 0");

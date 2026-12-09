@@ -52,9 +52,9 @@ void task_monitor(void *pvParameters)
         copiar_sistema(&s);
 
         printf("Estado: %-9s | Vazao: %3d%% | PWM: %3d%% | Ambiente: %2d C %2d%% | "
-               "Gelada: %4.1f C | Rele: %s\n",
+               "Gelada: %4.1f C | Rele: %s | Copo: %3d ml\n",
                estado_nome(s.estado), s.vazao_pct, s.bomba_duty, s.temp_ambiente_c,
-               s.umidade_pct, s.temp_gelada_c, s.rele_ligado ? "ON " : "OFF");
+               s.umidade_pct, s.temp_gelada_c, s.rele_ligado ? "ON " : "OFF", (int)s.copo_ml);
 
         if (++contador % params->vezes_por_tabela == 0) {
             imprimir_tabela_tasks();

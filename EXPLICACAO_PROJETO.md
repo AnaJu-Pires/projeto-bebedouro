@@ -57,7 +57,7 @@ placa, atrás dos optoacopladores).
 | "Água gelada" era só um nome | **Relé K1** refrigera o reservatório com termostato e histerese; a temperatura estimada aparece no OLED |
 | Não sabia a temperatura da água natural | **DHT11**: temperatura ambiente = temperatura da água natural, mostrada no OLED |
 | Sem desligamento | **Chave DIP** liga/desliga: rotina de desligamento suspende as tasks de atuação pelos handles |
-| Sem limite de tempo | Para sozinho depois de 60 s servindo (não transborda o copo) |
+| Sem limite de tempo | O copo (200 ml) enche conforme a vazão e para sozinho quando fica cheio; limite de segurança de 60 s |
 | Só monitor serial | OLED com telas e carinhas; UART J4 com telemetria e comandos |
 
 ---
@@ -198,8 +198,9 @@ ver as 4 tasks aparecendo como **SUSPENSA**.
 ```
 DESLIGADO --DIP ON--> PARADO --BT1--> AGUA_NATURAL --BT1--> PARADO
                       PARADO --BT2--> AGUA_GELADA  --BT2--> PARADO
-                      AGUA_NATURAL --BT2--> AGUA_GELADA   (troca direto, como no original)
+                      AGUA_NATURAL --BT2--> AGUA_GELADA   (troca direto, continua o MESMO copo)
                       AGUA_GELADA  --BT1--> AGUA_NATURAL
+                      copo cheio (200 ml) --> PARADO      (aviso "Copo cheio!" e som)
                       servindo há 60 s --> PARADO         (segurança, com aviso e som)
 qualquer estado --DIP OFF--> DESLIGADO
 ```
@@ -208,7 +209,7 @@ qualquer estado --DIP OFF--> DESLIGADO
 |---|---|---|---|
 | Desligado | Apagados | Tudo desligado; 4 tasks suspensas | Carinha dormindo, "Zzz", ambiente e umidade, "Chave DIP: ligar" |
 | Parado | Vermelho = refrigeração ligada | Relé pelo termostato; PWM 0 | Carinha feliz, natural (DHT11), gelada (~estimada, "gelando..." ou "no ponto"), vazão do POT |
-| Água natural | Verde pisca no ritmo da vazão (fixo com vazão 0) | PWM = vazão | Torneira e copo enchendo, temperatura grande (DHT11), vazão, tempo/limite |
+| Água natural | Verde pisca no ritmo da vazão (fixo com vazão 0) | PWM = vazão | Torneira (água cai mais rápido com mais vazão) e copo enchendo no ritmo da vazão, temperatura grande (DHT11), vazão, ml no copo |
 | Água gelada | Azul pisca no ritmo da vazão | PWM = vazão; relé pelo termostato | Igual, com cubos de gelo no copo e temperatura "~X °C estim." |
 
 Páginas de informação (BT1 segurado 1,5 s com o bebedouro parado; voltam sozinhas depois de
@@ -273,7 +274,7 @@ precisa suspender tasks que ainda não existiriam. Por isso ela começa em
 ### 5.5 UART no J4
 
 Telemetria a cada 1 s em CSV:
-`t_ms;estado;vazao_pct;pwm_pct;amb_C;umid_pct;gelada_C;rele;servindo_s`.
+`t_ms;estado;vazao_pct;pwm_pct;amb_C;umid_pct;gelada_C;rele;servindo_s;copo_ml`.
 Comandos (uma linha, qualquer caixa): `NATURAL`, `GELADA`, `PARAR`, `STATUS`. Pela UART o
 `NATURAL`/`GELADA` só liga (não alterna como o botão). Com a DIP em OFF os comandos são
 recusados, igual aos botões. Ligação: J4 pino 3 (TX) no RX do conversor, pino 4 (RX) no TX,
@@ -289,8 +290,10 @@ GND com GND.
    tela mostra "no ponto".
 3. Gire o **POT** para escolher a vazão (a barra na tela acompanha).
 4. **BT1**: sai água natural. LED verde pisca mais rápido quanto maior a vazão. BT1 de novo
-   para. **BT2**: água gelada, LED azul. Dá para trocar direto de uma para a outra.
-5. Se ficar 60 s servindo, para sozinho com aviso no rodapé.
+   para. **BT2**: água gelada, LED azul. Dá para trocar direto de uma para a outra: o copo
+   continua de onde estava (não zera).
+5. O copo enche conforme a vazão (100 % = 10 s, 50 % = 20 s) e para sozinho quando fica
+   cheio ("Copo cheio!"). Com vazão muito baixa, o limite de segurança de 60 s para antes.
 6. **BT1 segurado 1,5 s** (parado): páginas Controles → Sensores → Números → FreeRTOS.
 7. **DIP em OFF**: desliga tudo; no monitor serial as tasks de atuação aparecem SUSPENSA.
 

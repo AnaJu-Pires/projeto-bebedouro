@@ -143,13 +143,14 @@ prioridade maior que o `app_main` (que tem prioridade 1). Por isso:
   para saber que foi clique quando ele é solto antes de 1,5 s).
 - Bipe de 100 ms (igual ao original).
 - Estado vira `ESTADO_AGUA_NATURAL`. O monitor serial imprime
-  `>>> Agua NATURAL selecionada! (vazao 65%)`.
+  `>>> Agua NATURAL selecionada! (vazao 65%, copo 0 ml)`.
 - **Válvula/bomba (J5):** o PWM sobe de 10 em 10 % a cada 50 ms até a vazão do POT
   (0 → 100 % em 0,5 s, partida suave).
 - **LED verde** pisca: com vazão 1 % o meio período é 500 ms (devagar); com 100 % é 80 ms
   (rápido). Com o POT em 0, o LED fica **fixo** e a válvula fica fechada.
-- OLED "AGUA NATURAL": torneira com água caindo (mais gotas com mais vazão), copo enchendo,
-  **26 °C** em letra grande com "DHT11" do lado, vazão com barra e "Tempo 18/60s". Rodapé
+- OLED "AGUA NATURAL": torneira com água caindo (mais vazão = gotas mais rápidas e em maior
+  número; a partir de 75 % vira um fio contínuo), copo enchendo, **26 °C** em letra grande
+  com "DHT11" do lado, vazão com barra e "Copo 120/200ml". Rodapé
   "BT1 para". Com vazão 0 o rodapé muda para "Gire o POT: vazao 0".
 
 ### Passo 8. Apertar BT2: água gelada
@@ -164,9 +165,13 @@ prioridade maior que o `app_main` (que tem prioridade 1). Por isso:
 - **Mesmo botão de novo** (BT1 com natural saindo, BT2 com gelada): para. Bipe, estado
   `ESTADO_PARADO`, PWM desce em rampa até 0, LED apaga, volta a tela "PRONTO".
 - **Outro botão**: troca direto de natural para gelada (ou o contrário), sem passar por
-  "PRONTO", como era no original.
-- **Tempo máximo:** depois de 60 s servindo, para sozinho, toca 3 bipes longos e o rodapé
-  mostra "Tempo maximo: parou". Serve para não transbordar o copo se a pessoa esquecer.
+  "PRONTO", como era no original. É o **mesmo copo**: o nível, os ml e o tempo continuam de
+  onde estavam (não zeram).
+- **Copo cheio:** a `task_estado` soma a água que passou pela válvula
+  (`copo_ml += PWM% × 20 ml/s × dt`). Com 100 % de vazão o copo de 200 ml enche em 10 s; com
+  50 %, em 20 s. Cheio, para sozinho, toca o som de copo cheio e o rodapé mostra "Copo cheio!".
+- **Tempo máximo (segurança):** se a vazão estiver tão baixa que o copo não enche, depois de
+  60 s servindo para sozinho, toca 3 bipes longos e o rodapé mostra "Tempo maximo: parou".
 
 ### Passo 10. Páginas de informação (BT1 segurado 1,5 s)
 
@@ -195,7 +200,7 @@ Um clique em BT1 ou BT2 numa página liga a água normalmente (e sai da página)
 - Ligue um conversor USB-serial: J4 pino 3 (TX) no RX do conversor, pino 4 (RX) no TX,
   GND no GND. Terminal a 115200 8N1.
 - A cada 1 s chega uma linha CSV:
-  `t_ms;estado;vazao_pct;pwm_pct;amb_C;umid_pct;gelada_C;rele;servindo_s`
+  `t_ms;estado;vazao_pct;pwm_pct;amb_C;umid_pct;gelada_C;rele;servindo_s;copo_ml`
 - Comandos (digitar e dar Enter): `NATURAL`, `GELADA`, `PARAR`, `STATUS`.
   Pela UART, `NATURAL`/`GELADA` só ligam (não alternam como o botão). O rodapé do OLED mostra
   "Comando pela UART". Com a DIP em OFF os comandos são recusados.
@@ -800,7 +805,8 @@ a 80 ms), o log a cada 500 ms no monitor serial e o nome dos estados.
 **37. O que mudou em relação ao original?**
 Laço único virou 11 tasks com mutex, filas, semáforo e notificação. Entraram a chave DIP
 (liga/desliga com suspensão de tasks), o DHT11 (água natural), o relé (refrigeração com
-termostato), o PWM (válvula com rampa), o OLED, a UART e o limite de 60 s. Os botões passaram
+termostato), o PWM (válvula com rampa), o OLED, a UART, o copo que enche conforme a vazão
+e o limite de 60 s. Os botões passaram
 de interrupção para varredura com debounce e pressão longa.
 
 **38. Por que o LED de fluxo sumiu?**
@@ -814,7 +820,8 @@ task que aplica. Assim cada parte pode ser mudada ou testada sem mexer nas outra
 periférico lento não atrasa a decisão.
 
 **40. Se eu quiser mudar o tempo máximo, a temperatura alvo ou as cores dos LEDs?**
-Tudo está em `main/config_bebedouro.h` (`TEMPO_MAX_SERVINDO_S`, `GELADA_ALVO_C`,
+Tudo está em `main/config_bebedouro.h` (`TEMPO_MAX_SERVINDO_S`, `COPO_ML`,
+`VAZAO_MAX_ML_POR_S`, `GELADA_ALVO_C`,
 `LED_VERMELHO`/`LED_VERDE`/`LED_AZUL`...). Os períodos e as prioridades das tasks estão nos
 structs e na tabela do `main/main.c`. Os pinos estão em
 `components/placa_pinos/include/placa_pinos.h`.
