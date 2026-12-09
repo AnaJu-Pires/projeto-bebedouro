@@ -14,6 +14,7 @@ FreeRTOS com **uma task por periférico** e usando **todos** os periféricos da 
   structs `params_xxx_t` passados pelo `pvParameters`, handles `TaskHandle_t` guardados e
   usados na rotina de desligamento, estrutura compartilhada protegida por mutex
 - **Telas do OLED:** `docs/telas_oled.png` (geradas a partir do próprio código de desenho)
+- **Guia de estudo:** `GUIA_DE_ESTUDO.md` (passo a passo do uso, RTOS em detalhe e perguntas do professor)
 
 ---
 
