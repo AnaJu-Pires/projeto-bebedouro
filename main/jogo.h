@@ -40,7 +40,6 @@ typedef uint32_t (*gerador_aleatorio_t)(void);
 
 const char *jogo_nome_dificuldade(dificuldade_t dif);
 int   jogo_qtd_pelucias(dificuldade_t dif);
-bool  jogo_pelucias_escondidas(dificuldade_t dif);     // DIFÍCIL: só o radar ajuda
 
 // Sorteia 'qtd' pelúcias sem deixar duas muito perto uma da outra
 void  jogo_sortear_pelucias(pelucia_t *pelucias, int qtd, gerador_aleatorio_t aleatorio);

@@ -8,8 +8,9 @@
  *   y 56..63  RODAPÉ          dica dos botões; avisos rápidos aparecem aqui, invertidos
  *
  * As telas do JOGO usam a tela inteira:
- *   JOGANDO  vista de CIMA: campo 64x64 à esquerda (pelúcias + mira da garra),
- *            painel à direita (cronômetro, eixo, radar, turbo)
+ *   JOGANDO  vista de CIMA: campo 64x64 à esquerda só com a mira da garra (as pelúcias
+ *            são INVISÍVEIS: a pista é o LED verde), painel à direita (cronômetro, eixo, turbo)
+ *   REVELAÇÃO depois da garra: o mesmo campo mostrando onde as pelúcias estavam
  *   GARRA    vista de LADO: trilho, cabo, garra abrindo/fechando, monte de pelúcias
  *            e a saída de prêmios
  */
@@ -133,9 +134,8 @@ static void tela_standby(const dados_compartilhados_t *s, uint32_t quadro){
     int largura = oled_texto_largura(txt, 1);
     texto_invertido(OLED_LARGURA - largura - 1, linha_y(0), txt);
 
-    // Quantas pelúcias, margem e se estão escondidas
-    snprintf(txt, sizeof(txt), "%d pelucias %s", jogo_qtd_pelucias(s->dificuldade),
-             jogo_pelucias_escondidas(s->dificuldade) ? "ocult." : "");
+    // Quantas pelúcias estão escondidas no campo
+    snprintf(txt, sizeof(txt), "%d escondidas", jogo_qtd_pelucias(s->dificuldade));
     oled_texto(COLUNA_TEXTO_X, linha_y(1) + 1, txt, 1, true);
 
     icone_trofeu(COLUNA_TEXTO_X, linha_y(2) + 2);
@@ -154,14 +154,14 @@ static void tela_standby(const dados_compartilhados_t *s, uint32_t quadro){
 
 // ---------------- jogando (vista de cima) ----------------
 
-static void desenhar_campo(const dados_compartilhados_t *s, uint32_t quadro){
+static void desenhar_campo(const dados_compartilhados_t *s, uint32_t quadro, bool revelar){
     oled_retangulo(0, 0, CAMPO_PX, CAMPO_PX, true);
 
     // Saída de prêmios no canto (de onde a garra sai)
     for (int i = 0; i < 6; i++) oled_linha(1, 1 + i, 1 + i, 1, true);
 
-    // Pelúcias (no DIFÍCIL ficam escondidas: só o radar ajuda)
-    if (!jogo_pelucias_escondidas(s->dificuldade)) {
+    // Pelúcias: invisíveis durante a partida (a pista é o LED radar); reveladas no fim
+    if (revelar) {
         for (int i = 0; i < s->qtd_pelucias; i++) {
             desenho_pelucia_mini(campo_px(s->pelucias[i].x), campo_px(s->pelucias[i].y),
                                  s->pelucias[i].tipo, true);
@@ -170,9 +170,15 @@ static void desenhar_campo(const dados_compartilhados_t *s, uint32_t quadro){
 
     // Guia pontilhada do eixo que o POT está movendo
     int gx = campo_px(s->garra_x), gy = campo_px(s->garra_y);
-    for (int i = 2; i < CAMPO_PX - 2; i += 3) {
+    if (!revelar) for (int i = 2; i < CAMPO_PX - 2; i += 3) {
         if (s->eixo_y) oled_pixel(gx, i, true);
         else           oled_pixel(i, gy, true);
+    }
+
+    if (revelar) {                     // onde a garra desceu: um "X" sem apagar a pelúcia
+        oled_linha(gx - 3, gy - 3, gx + 3, gy + 3, true);
+        oled_linha(gx - 3, gy + 3, gx + 3, gy - 3, true);
+        return;
     }
 
     // Garra + zona de pegada (círculo = margem; maior no turbo)
@@ -180,19 +186,9 @@ static void desenhar_campo(const dados_compartilhados_t *s, uint32_t quadro){
     desenho_garra_topo(gx, gy, raio < 4 ? 4 : raio, quadro);
 }
 
-// Força do sinal do radar: 1 a 5 barrinhas
-static int barras_radar(const dados_compartilhados_t *s){
-    float m = jogo_margem(s->dificuldade, s->turbo);
-    if (s->distancia <= m)        return 5;
-    if (s->distancia <= 2 * m)    return 4;
-    if (s->distancia <= 20)       return 3;
-    if (s->distancia <= 35)       return 2;
-    return 1;
-}
-
 static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[24];
-    desenhar_campo(s, quadro);
+    desenhar_campo(s, quadro, false);
 
     // Cronômetro grande + barra
     snprintf(txt, sizeof(txt), "%02d", s->tempo_restante_s);
@@ -210,14 +206,8 @@ static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
     snprintf(txt, sizeof(txt), "%d", (int)(s->eixo_y ? s->garra_y : s->garra_x));
     oled_texto(OLED_LARGURA - oled_texto_largura(txt, 1), 26, txt, 1, true);
 
-    // Radar (mesma informação do LED verde)
-    oled_texto(PAINEL_X, 37, "RADAR", 1, true);
-    int barras = barras_radar(s);
-    for (int i = 0; i < 5; i++) {
-        int altura = 2 + i * 2, x = 102 + i * 5, y = 45 - altura;
-        if (i < barras) oled_retangulo_cheio(x, y, 4, altura, true);
-        else            oled_retangulo(x, y, 4, altura, true);
-    }
+    // O radar é SÓ o LED verde: o OLED não entrega a distância
+    oled_texto(PAINEL_X, 37, "RADAR:LED", 1, true);
 
     // Turbo (sopro no DHT11)
     if (s->turbo) {
@@ -298,9 +288,36 @@ static void tela_garra(const dados_compartilhados_t *s, uint32_t quadro){
     }
 }
 
+// ---------------- revelação (onde as pelúcias estavam) ----------------
+
+static void tela_revelacao(const dados_compartilhados_t *s, uint32_t quadro){
+    char txt[24];
+    desenhar_campo(s, quadro, true);
+    // Liga a garra à pelúcia mais próxima com uma linha pontilhada
+    if (s->mais_perto >= 0) {
+        int x0 = campo_px(s->garra_x), y0 = campo_px(s->garra_y);
+        int x1 = campo_px(s->pelucias[s->mais_perto].x), y1 = campo_px(s->pelucias[s->mais_perto].y);
+        for (int i = 1; i < 16; i += 2) {
+            oled_pixel(x0 + (x1 - x0) * i / 16, y0 + (y1 - y0) * i / 16, true);
+        }
+    }
+    oled_texto(PAINEL_X, 0, "ONDE", 1, true);
+    oled_texto(PAINEL_X, 9, "ESTAVAM:", 1, true);
+    snprintf(txt, sizeof(txt), "dist %.0f", s->distancia);
+    oled_texto(PAINEL_X, 24, txt, 1, true);
+    snprintf(txt, sizeof(txt), "margem %.0f", jogo_margem(s->dificuldade, s->turbo));
+    oled_texto(PAINEL_X, 34, txt, 1, true);
+    static const char *pegadas[] = { "vazio", "raspao", "firme" };
+    texto_invertido(PAINEL_X + 1, 47, pegadas[s->pegada]);
+}
+
 // ---------------- resultado ----------------
 
 static void tela_resultado(const dados_compartilhados_t *s, uint32_t quadro){
+    if (agora_ms() - s->estado_desde_ms < REVELACAO_MS) {
+        tela_revelacao(s, quadro);
+        return;
+    }
     char txt[32];
     if (s->ganhou) {
         desenho_urso(18, 34, 13, (quadro / 6) % 2 ? CARA_SORRISAO : CARA_APAIXONADA, quadro);

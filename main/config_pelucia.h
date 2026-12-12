@@ -23,7 +23,7 @@
 #define PELUCIAS_DISTANCIA_MIN    18     // distância mínima entre duas pelúcias sorteadas
 
 // ---------------- partida ----------------
-#define TEMPO_PARTIDA_S           30     // original: 60 s (ficou mais dinâmico para a banca)
+#define TEMPO_PARTIDA_S           45     // original: 60 s. As pelúcias são invisíveis: só o LED radar guia
 #define TEMPO_TIC_FINAL_S         10     // últimos 10 s: um bipe por segundo
 
 // ---------------- motor do carrinho (PWM no J5) ----------------
@@ -41,12 +41,14 @@
 #define FASE_SUBINDO_MS           1400
 #define FASE_LEVANDO_MS           1100
 #define FASE_SOLTANDO_MS          600    // relé desliga aqui
-#define RESULTADO_MS              4500   // tela de resultado antes de voltar ao standby
+#define REVELACAO_MS              2500   // depois da garra: mostra onde as pelúcias estavam
+#define RESULTADO_MS              6500   // revelação + resultado, antes de voltar ao standby
 
 // ---------------- dificuldade ----------------
 // margem   = distância máxima (unidades) entre a garra e a pelúcia para pegar FIRME
 // raspão   = até 2x a margem: a garra pega, mas pode escorregar
-// pelúcias = quantas aparecem; no DIFÍCIL elas ficam escondidas (só o radar ajuda)
+// pelúcias = quantas são sorteadas. Elas NUNCA aparecem no OLED durante a partida:
+//            a pista é o LED verde (radar). Só são reveladas depois da descida.
 #define MARGEM_FACIL              9
 #define MARGEM_NORMAL             6
 #define MARGEM_DIFICIL            4

@@ -10,8 +10,9 @@
  *   STANDBY BT2 troca a dificuldade (LED verde/azul/vermelho), BT1 = "ficha" (começa)
  *           BT1 segurado 1,5 s = páginas: recordes, sensores, RTOS
  *   JOGANDO POT move a garra no eixo escolhido (o carrinho anda na velocidade do motor),
- *           BT1 troca o eixo X/Y, BT2 desce a garra. 30 s; depois desce sozinha.
- *           LED verde = radar (pisca mais rápido perto da pelúcia mais próxima)
+ *           BT1 troca o eixo X/Y, BT2 desce a garra. 45 s; depois desce sozinha.
+ *           As pelúcias são INVISÍVEIS: a pista é o LED verde (radar), que pisca mais
+ *           rápido perto da pelúcia mais próxima. Depois da descida o OLED revela onde estavam.
  *           SOPRAR no DHT11 = GARRA TURBO (a umidade do sopro é detectada)
  *   GARRA   desce (motor PWM J5), fecha (relé K1), sobe (pode escorregar!), leva, solta
  *   OLED    vista de cima do campo com as pelúcias, cronômetro, radar, animação da garra

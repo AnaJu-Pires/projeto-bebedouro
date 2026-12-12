@@ -30,16 +30,19 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 1. **Chave DIP em ON** liga a máquina. O OLED mostra o ursinho e "INSIRA FICHA".
 2. **BT2** troca a dificuldade. O LED da cor acende: verde = FÁCIL, azul = NORMAL,
    vermelho = DIFÍCIL.
-3. **BT1** é a ficha e começa a partida (30 s). As pelúcias são sorteadas no campo.
+3. **BT1** é a ficha e começa a partida (45 s). As pelúcias são sorteadas no campo,
+   mas ficam **invisíveis** no OLED em todos os níveis.
 4. O **POT** move a garra. O carrinho anda até a posição do POT na velocidade do motor.
    **BT1** troca o eixo (LED vermelho = X, LED azul = Y).
-5. O **LED verde** é o radar. Ele pisca mais rápido quanto mais perto da pelúcia mais
-   próxima e fica aceso fixo quando a garra está dentro da margem.
+5. O **LED verde (radar) é a pista principal**, como no original. Ele pisca mais rápido
+   quanto mais perto da pelúcia mais próxima e fica aceso fixo quando a garra está
+   dentro da margem. O OLED não mostra a distância: o jogador tem que olhar o LED.
 6. **Soprar no DHT11** durante a partida ativa a **GARRA TURBO**: a margem fica 1,5 vez
    maior e a pegada firme não escorrega.
 7. **BT2** desce a garra. Se o tempo acabar, ela desce sozinha.
 8. A garra desce, fecha, sobe (a pelúcia **pode escorregar**), leva até a saída e solta.
-9. O resultado aparece com os pontos. Recorde, partidas e prêmios ficam na NVS.
+9. O OLED **revela onde as pelúcias estavam** (2,5 s), com um "X" onde a garra desceu.
+   Depois aparece o resultado com os pontos. Recorde, partidas e prêmios ficam na NVS.
 10. **BT1 segurado 1,5 s** no standby passa pelas páginas: Recordes, Sensores e FreeRTOS.
 
 ### Dificuldades
@@ -47,7 +50,7 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 | | Fácil | Normal | Difícil |
 |---|---|---|---|
 | LED no standby | verde | azul | vermelho |
-| Pelúcias no campo | 4 | 3 | 2 (**escondidas**, só o radar ajuda) |
+| Pelúcias escondidas no campo | 4 | 3 | 2 |
 | Margem para pegada firme | 9 | 6 | 4 |
 | Chance de escorregar com pegada firme | 0 % | 15 % | 30 % |
 | Chance de escorregar "de raspão" (até 2× a margem) | 50 % | 65 % | 80 % |
@@ -144,12 +147,12 @@ o driver de potência ficam separados.
 ## 7. Máquina de estados (task_jogo)
 
 ```
-            DIP ON                 BT1 (ficha)               BT2 ou 30 s
+            DIP ON                 BT1 (ficha)               BT2 ou 45 s
  DESLIGADO --------> STANDBY ------------------> JOGANDO -----------------> GARRA
      ^                ^   ^                                                   |
      | DIP OFF        |   | bobina esfriou                          5 fases   |
      | (de qualquer   |   +------------- RESFRIANDO <---+                     v
-     |  estado)       +----------- (4,5 s ou botão) ----+------------- RESULTADO
+     |  estado)       +----------- (6,5 s ou botão) ----+------------- RESULTADO
                                                         bobina quente
 ```
 
@@ -219,12 +222,14 @@ Imagem com todas as telas: [docs/telas_oled.png](docs/telas_oled.png).
 - **Abertura:** a garra desce e pega o ursinho.
 - **Standby:** o ursinho muda de expressão, mostra a dificuldade, o recorde e os prêmios,
   e o rodapé pisca "INSIRA FICHA".
-- **Jogando (vista de cima):** campo 64×64 com as pelúcias (urso, coelho, gato), a mira
-  da garra e um **círculo do tamanho da margem**. O jogador vê a zona de pegada, e no
-  turbo o círculo cresce. Uma linha pontilhada mostra o eixo que o POT move. À direita
-  ficam o cronômetro, a letra do nível, o eixo, as barras do radar e o "sopre!/TURBO!".
+- **Jogando (vista de cima):** campo 64×64 só com a mira da garra e um **círculo do
+  tamanho da margem**. As pelúcias ficam **invisíveis**: a pista é o LED verde. No turbo
+  o círculo cresce. Uma linha pontilhada mostra o eixo que o POT move. À direita ficam
+  o cronômetro, a letra do nível, o eixo, o lembrete "RADAR:LED" e o "sopre!/TURBO!".
 - **Garra (vista de lado):** trilho, carrinho, cabo, garra abrindo e fechando, monte de
   pelúcias, saída OUT, pelúcia presa, escorregando ou caindo na saída.
+- **Revelação:** o mesmo campo mostrando as pelúcias (urso, coelho, gato), um "X" onde a
+  garra desceu, a distância até a mais próxima, a margem e a pegada (vazio, raspão, firme).
 - **Resultado:** "PREMIO!" com pontos e "NOVO RECORDE!", ou "QUASE!"/"ERROU!" com o
   motivo (escorregou, raspão, distância).
 - **Resfriando:** termômetro, temperatura estimada da bobina e barra até liberar.
@@ -263,11 +268,11 @@ Desligando e ligando a placa, o recorde continua lá.
 
 1. Ligue com a DIP em OFF: o ursinho dorme. Passe a DIP para ON: som de ligar e standby.
 2. BT2 algumas vezes: o LED troca de cor e o OLED mostra o nível e quantas pelúcias.
-3. BT1 (ficha) no NORMAL: mostre o campo, mova o POT e troque o eixo com BT1. Mostre o
-   LED verde acelerando perto da pelúcia e o círculo da margem.
+3. BT1 (ficha) no NORMAL: mova o POT e troque o eixo com BT1. Mostre que o campo não
+   tem pelúcias e que a pista é o LED verde acelerando perto delas.
 4. **Sopre no DHT11:** "SOPRO! GARRA TURBO", o círculo cresce e o radar fica nervoso.
 5. BT2: garra desce, relé estala ao fechar, motor gira, pelúcia escorrega ou sai no OUT.
-6. Mostre o resultado e o recorde. Segure BT1 para ver as páginas (NVS e Sensores).
+6. Mostre a revelação (onde estavam), o resultado e o recorde. Segure BT1 para ver as páginas (NVS e Sensores).
 7. Jogue 3 vezes rápido: aparece "GARRA ESFRIANDO" (proteção térmica estimada).
 8. Durante a partida, passe a DIP para OFF: motor e relé param na hora e a tabela de
    tasks mostra `task_atuadores SUSPENSA`.
@@ -275,8 +280,12 @@ Desligando e ligando a placa, o recorde continua lá.
 
 ## 14. Limitações conhecidas (para responder com segurança)
 
-- **Não há garra física:** o relé e o PWM acionam cargas reais (o relé estala, e um
-  motor ou LED no J5 mostra a rampa), mas a mecânica é simulada no OLED.
+- **Não há garra física:** a mecânica da garra é simulada no OLED. O relé K1 estala de
+  verdade quando a garra fecha e abre. O PWM do J5 sai de verdade (passa pelo PC817 e
+  pelo MOSFET), mas **sem nada ligado no J5 ele não move nada**. Para mostrar na banca,
+  ligue no J5 um motorzinho DC, uma ventoinha ou um LED com resistor (com a fonte da
+  placa). Ele acelera quando a garra anda e gira no guincho, com a rampa de partida suave.
+  O valor do PWM também aparece na página Sensores e na telemetria do J4.
 - **A temperatura da bobina é estimada,** não medida. O "~" no OLED indica isso.
 - **Detecção de sopro depende do DHT11,** que é lento (1 leitura por segundo, resolução
   de 1 %). Por isso o turbo pode aparecer 1 a 2 s depois do sopro.

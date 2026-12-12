@@ -12,10 +12,10 @@ Aqui ele foi reescrito com **7 tasks do FreeRTOS agrupadas por funcionalidade** 
 | BT2 (SW2) | 18 | dificuldade / desce a garra |
 | Chave DIP (SW3) | 4 | liga/desliga a máquina |
 | Potenciômetro (RV1) | 34 (ADC1_CH6) | move a garra no eixo escolhido |
-| LED1/LED2/LED3 | 26/27/14 | eixo X, radar e eixo Y; cor da dificuldade |
+| LED1/LED2/LED3 | 26/27/14 | eixo X, **radar (a única pista: as pelúcias são invisíveis)** e eixo Y; cor da dificuldade |
 | Buzzer ativo | 13 | ritmos de bipes (cronômetro, prêmio, etc.) |
 | Relé K1 | 19 | eletroímã/solenoide que fecha a garra |
-| PWM no J5 | 32 | motor do carrinho e do guincho (com rampa) |
+| PWM no J5 | 32 | motor do carrinho e do guincho (com rampa); ligue um motorzinho ou LED no J5 para ver |
 | DHT11 | 25 | **soprar no sensor = GARRA TURBO** + temperatura para a proteção térmica |
 | OLED SSD1306 (I2C) | 21/22 | campo visto de cima, animação da garra, placar |
 | UART2 no J4 | 17/16 | comandos (`FICHA`, `GARRA`, `SOPRO`...) e telemetria CSV |

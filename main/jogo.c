@@ -14,11 +14,6 @@ int jogo_qtd_pelucias(dificuldade_t dif)
     return qtd[dif];
 }
 
-bool jogo_pelucias_escondidas(dificuldade_t dif)
-{
-    return dif == DIF_DIFICIL;
-}
-
 static int sortear_entre(int min, int max, gerador_aleatorio_t aleatorio)
 {
     return min + (int)(aleatorio() % (uint32_t)(max - min + 1));
