@@ -1,7 +1,38 @@
-# projeto-bebedouro
+# Máquina de pelúcia com FreeRTOS (placa GRUSEMB)
 
-Bebedouro / purificador de água com FreeRTOS na placa GRUSEMB (ESP32 DevKit 38 pinos, ESP-IDF v5.5.6).
-Baseado no `purificador-agua` da Nathalie, com uma task por periférico.
+Jogo de máquina de garra para a placa do projeto PCB de Sistemas Embarcados
+(ESP32 DevKit 38 pinos, ESP-IDF v5.5.x). É baseado no projeto `maquinaPelucia`
+do Lucas, que era um superloop com 2 botões, 3 LEDs, um potenciômetro e um buzzer.
+Aqui ele foi reescrito com **7 tasks do FreeRTOS agrupadas por funcionalidade** e usa
+**todos os periféricos da placa do Gabriel**.
 
-Explicação completa: [EXPLICACAO_PROJETO.md](EXPLICACAO_PROJETO.md)
-Guia de estudo (passo a passo, RTOS e perguntas): [GUIA_DE_ESTUDO.md](GUIA_DE_ESTUDO.md)
+| Periférico | GPIO | Papel no jogo |
+|---|---|---|
+| BT1 (SW1) | 23 | ficha / troca o eixo X-Y / segurado = páginas |
+| BT2 (SW2) | 18 | dificuldade / desce a garra |
+| Chave DIP (SW3) | 4 | liga/desliga a máquina |
+| Potenciômetro (RV1) | 34 (ADC1_CH6) | move a garra no eixo escolhido |
+| LED1/LED2/LED3 | 26/27/14 | eixo X, radar e eixo Y; cor da dificuldade |
+| Buzzer ativo | 13 | ritmos de bipes (cronômetro, prêmio, etc.) |
+| Relé K1 | 19 | eletroímã/solenoide que fecha a garra |
+| PWM no J5 | 32 | motor do carrinho e do guincho (com rampa) |
+| DHT11 | 25 | **soprar no sensor = GARRA TURBO** + temperatura para a proteção térmica |
+| OLED SSD1306 (I2C) | 21/22 | campo visto de cima, animação da garra, placar |
+| UART2 no J4 | 17/16 | comandos (`FICHA`, `GARRA`, `SOPRO`...) e telemetria CSV |
+| NVS (flash) | - | recorde, partidas e prêmios continuam salvos depois de desligar |
+
+A explicação completa (tasks, estados, regras, DHT11, proteção térmica, roteiro de
+demonstração) está em [EXPLICACAO_PROJETO.md](EXPLICACAO_PROJETO.md).
+As telas do OLED estão em [docs/telas_oled.png](docs/telas_oled.png).
+
+## Compilar e gravar
+
+```bash
+. $HOME/esp/esp-idf/export.sh
+idf.py set-target esp32
+idf.py build
+idf.py -p COMx flash monitor
+```
+
+O buzzer (5 V) e a carga do J5 só funcionam com a fonte da placa ligada; pelo USB o
+jogo inteiro roda, mas sem som e sem o motor.

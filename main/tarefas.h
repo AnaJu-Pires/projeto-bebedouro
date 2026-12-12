@@ -1,9 +1,18 @@
 /*
- * tarefas.h - tasks do bebedouro: structs de parâmetros, handles e protótipos
+ * tarefas.h - tasks da máquina de pelúcia: structs de parâmetros, handles e protótipos
+ *
+ * As tasks são AGRUPADAS POR FUNCIONALIDADE (e não uma por periférico):
+ *
+ *   task_entradas     ENTRADAS      BT1, BT2, chave DIP e potenciômetro
+ *   task_jogo         DECISÃO       máquina de estados e regras do jogo
+ *   task_ambiente     SENSOR        DHT11: temperatura, umidade e detector de sopro
+ *   task_atuadores    POTÊNCIA      motor (PWM J5), garra (relé K1) e proteção térmica
+ *   task_sinalizacao  FEEDBACK      3 LEDs + buzzer
+ *   task_display      INTERFACE     OLED
+ *   task_comunicacao  COMUNICAÇÃO   UART do J4 (comandos + telemetria) e monitor serial USB
  *
  * Igual ao Exemplo 5 da aula U2.4:
- *   - cada task periódica recebe um struct de parâmetros pelo pvParameters
- *     (params_xxx_t), em vez de números fixos dentro da task;
+ *   - cada task recebe um struct de parâmetros pelo pvParameters (params_xxx_t);
  *   - os identificadores (TaskHandle_t) ficam guardados para a rotina de
  *     desligamento suspender e retomar as tasks;
  *   - a criação é feita a partir de uma tabela de config_tarefa_t (main.c).
@@ -13,7 +22,6 @@
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_adc/adc_oneshot.h"
 
 // ---------------- configuração de criação de uma task ----------------
 typedef struct {
@@ -27,79 +35,61 @@ typedef struct {
 
 // ---------------- parâmetros passados no pvParameters ----------------
 typedef struct {
-    uint32_t periodo_ms;          // varredura dos botões
+    uint32_t periodo_ms;          // varredura dos botões e da DIP
     uint32_t debounce_ms;
     uint32_t longo_ms;            // BT1 segurado: próxima página
-} params_botoes_t;
+    uint32_t pot_a_cada;          // lê o POT a cada N períodos (10 ms x 5 = 50 ms)
+    uint8_t  pot_amostras;        // leituras por média
+} params_entradas_t;
 
 typedef struct {
-    adc_channel_t canal;          // ADC1_CH6 = GPIO34 (só documenta; a placa.c lê o canal)
-    uint32_t      periodo_ms;
-    uint8_t       amostras;       // leituras por média
-} params_adc_t;
+    uint32_t periodo_ms;          // passo da física da garra e espera máxima na fila
+} params_jogo_t;
 
 typedef struct {
-    uint32_t periodo_ms;          // DHT11 não aceita leitura mais rápida que 1 s
+    uint32_t periodo_ms;          // >= 1 s (limite do DHT11)
     uint8_t  tentativas;
-} params_dht_t;
-
-typedef struct {
-    uint32_t periodo_ms;          // espera máxima na fila de eventos
-    uint32_t tempo_max_servindo_s;
-} params_estado_t;
-
-typedef struct {
-    uint32_t periodo_ms;          // passo do modelo térmico
-    float    alvo_c;
-    float    histerese_c;
-    uint32_t min_desligado_ms;    // proteção do compressor
-} params_refrigeracao_t;
+    uint8_t  limiar_sopro_ur;
+    float    alfa_base;
+} params_ambiente_t;
 
 typedef struct {
     uint32_t periodo_ms;
     int      passo_rampa_pct;     // quanto o PWM sobe/desce por período (partida suave)
-} params_bomba_t;
+    float    aquece_c_por_s;      // modelo térmico da bobina
+    float    resfria_por_s;
+    float    quente_c;
+    float    fria_c;
+} params_atuadores_t;
 
 typedef struct {
-    uint32_t periodo_ms;
-    uint32_t meio_periodo_max_ms; // vazão baixa: pisca devagar
-    uint32_t meio_periodo_min_ms; // vazão alta: pisca rápido
-} params_leds_t;
-
-typedef struct {
+    uint32_t periodo_ms;          // LEDs e sequenciador do buzzer (sem delay bloqueante)
     uint32_t pausa_entre_sons_ms;
-} params_buzzer_t;
+} params_sinalizacao_t;
 
 typedef struct {
-    uint32_t quadro_ms;           // ~10 quadros por segundo
+    uint32_t quadro_ms;           // ~12 quadros por segundo
     uint8_t  endereco_i2c;        // 0x3C (tenta 0x3D se não responder)
-} params_oled_t;
+} params_display_t;
 
 typedef struct {
-    uint32_t periodo_telemetria_ms;
+    uint32_t periodo_telemetria_ms;   // linha CSV no J4
     uint32_t espera_leitura_ms;
-} params_uart_t;
-
-typedef struct {
-    uint32_t periodo_ms;          // linha de estado no monitor serial
-    uint32_t vezes_por_tabela;    // a cada N linhas imprime a tabela de tasks
-} params_monitor_t;
+    uint32_t periodo_monitor_ms;      // linha de estado no USB
+    uint32_t vezes_por_tabela;        // a cada N linhas imprime a tabela de tasks
+} params_comunicacao_t;
 
 // ---------------- handles (definidos em main.c) ----------------
-extern TaskHandle_t handle_task_botoes;
-extern TaskHandle_t handle_task_pot;
-extern TaskHandle_t handle_task_dht11;
-extern TaskHandle_t handle_task_estado;
-extern TaskHandle_t handle_task_refrigeracao;
-extern TaskHandle_t handle_task_bomba;
-extern TaskHandle_t handle_task_leds;
-extern TaskHandle_t handle_task_buzzer;
-extern TaskHandle_t handle_task_oled;
-extern TaskHandle_t handle_task_uart;
-extern TaskHandle_t handle_task_monitor;
+extern TaskHandle_t handle_task_entradas;
+extern TaskHandle_t handle_task_jogo;
+extern TaskHandle_t handle_task_ambiente;
+extern TaskHandle_t handle_task_atuadores;
+extern TaskHandle_t handle_task_sinalizacao;
+extern TaskHandle_t handle_task_display;
+extern TaskHandle_t handle_task_comunicacao;
 
 // ---------------- espera periódica ----------------
-// vTaskDelayUntil mantém o período exato. Se a task ficou suspensa (bebedouro desligado),
+// vTaskDelayUntil mantém o período exato. Se a task ficou suspensa (máquina desligada),
 // o "último acordar" ficou velho e ela rodaria várias vezes seguidas para "alcançar" o
 // tempo perdido; por isso, depois de uma suspensão, o marco de tempo é reiniciado.
 static inline void esperar_proximo_periodo(TickType_t *ultimo_acordar, uint32_t periodo_ms)
@@ -112,14 +102,10 @@ static inline void esperar_proximo_periodo(TickType_t *ultimo_acordar, uint32_t 
 }
 
 // ---------------- tasks ----------------
-void task_botoes(void *pvParameters);         // BT1, BT2 e chave DIP -> fila_eventos
-void task_potenciometro(void *pvParameters);  // ADC do RV1 -> vazão %
-void task_dht11(void *pvParameters);          // temperatura/umidade -> fila_dht
-void task_estado(void *pvParameters);         // máquina de estados do bebedouro
-void task_refrigeracao(void *pvParameters);   // modelo térmico + termostato no relé K1
-void task_bomba(void *pvParameters);          // PWM da válvula/bomba no J5
-void task_leds(void *pvParameters);           // LEDs natural / gelada / refrigeração
-void task_buzzer(void *pvParameters);         // toca os sons da fila_sons
-void task_oled(void *pvParameters);           // telas e carinhas
-void task_uart_ext(void *pvParameters);       // telemetria e comandos pelo J4
-void task_monitor(void *pvParameters);        // monitor serial (USB)
+void task_entradas(void *pvParameters);
+void task_jogo(void *pvParameters);
+void task_ambiente(void *pvParameters);
+void task_atuadores(void *pvParameters);
+void task_sinalizacao(void *pvParameters);
+void task_display(void *pvParameters);
+void task_comunicacao(void *pvParameters);

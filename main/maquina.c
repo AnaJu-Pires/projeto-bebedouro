@@ -1,8 +1,8 @@
-/* bebedouro.c - estrutura compartilhada, mutex, filas, semáforo e rotinas de desligamento */
+/* maquina.c - estrutura compartilhada, mutex, filas, semáforo e rotinas de desligamento */
 #include <stdio.h>
 #include <string.h>
-#include "bebedouro.h"
-#include "config_bebedouro.h"
+#include "maquina.h"
+#include "config_pelucia.h"
 #include "tarefas.h"
 #include "placa.h"
 #include "esp_timer.h"
@@ -25,8 +25,12 @@ void criar_recursos_rtos(void)
     memset(&sistema, 0, sizeof(sistema));
     sistema.estado          = ESTADO_DESLIGADO;
     sistema.pagina          = PAG_PRINCIPAL;
+    sistema.dificuldade     = DIF_FACIL;
+    sistema.garra_x         = 50;
+    sistema.garra_y         = 50;
     sistema.temp_ambiente_c = TEMP_PADRAO_C;
-    sistema.temp_gelada_c   = TEMP_PADRAO_C;   // reservatório começa na temperatura ambiente
+    sistema.bobina_c        = TEMP_PADRAO_C;   // bobina começa na temperatura ambiente
+    sistema.mais_perto      = -1;
 
     mutex_sistema = xSemaphoreCreateMutex();
     fila_eventos  = xQueueCreate(TAMANHO_FILA_EVENTOS, sizeof(evento_t));
@@ -61,57 +65,68 @@ void pedir_redesenho(void)
     xSemaphoreGive(semaforo_tela);
 }
 
-// Tasks que mexem em atuadores: ficam suspensas com o bebedouro desligado.
-// Botões (precisa ver a DIP), estado, DHT11, buzzer, OLED, UART e monitor continuam rodando.
+// Tasks que mexem em atuadores de potência: ficam suspensas com a máquina desligada.
+// Entradas (precisa ver a DIP), jogo, ambiente, sinalização (toca o som de desligar e
+// apaga os LEDs), display e comunicação continuam rodando.
 static TaskHandle_t *const tasks_operacionais[] = {
-    &handle_task_pot, &handle_task_refrigeracao, &handle_task_bomba, &handle_task_leds,
+    &handle_task_atuadores,
 };
 #define QTD_OPERACIONAIS (sizeof(tasks_operacionais) / sizeof(tasks_operacionais[0]))
 
-// Chamada pela task_estado quando a chave DIP vai para OFF
+// Chamada pela task_jogo quando a chave DIP vai para OFF
 void rotina_desligamento_sistema(void)
 {
     // Segura o mutex durante a suspensão: assim nenhuma task é suspensa no meio de
     // uma escrita na struct (ela não consegue estar com o mutex, porque está conosco).
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);
-    sistema.estado      = ESTADO_DESLIGADO;
-    sistema.pagina      = PAG_PRINCIPAL;
-    sistema.rele_ligado = false;
-    sistema.bomba_duty  = 0;
-    sistema.gelada_pronta = false;
+    sistema.estado           = ESTADO_DESLIGADO;
+    sistema.estado_desde_ms  = agora_ms();
+    sistema.pagina           = PAG_PRINCIPAL;
+    sistema.motor_pedido_pct = 0;
+    sistema.garra_fechada    = false;
+    sistema.motor_pct        = 0;
+    sistema.rele_ligado      = false;
+    sistema.carregando       = false;
 
     for (size_t i = 0; i < QTD_OPERACIONAIS; i++) {
         if (*tasks_operacionais[i] != NULL) vTaskSuspend(*tasks_operacionais[i]);
     }
 
-    // Desativa imediatamente todas as saídas físicas
-    bomba_definir_pct(0);
+    // Desativa imediatamente as saídas de potência
+    motor_definir_pct(0);
     rele_definir(false);
     apagar_todos_leds();
     xSemaphoreGive(mutex_sistema);
 
-    printf("[Sistema] Rotina de desligamento executada. Tasks de atuacao SUSPENSAS.\n");
+    printf("[Sistema] Rotina de desligamento executada. task_atuadores SUSPENSA.\n");
 }
 
-// Chamada pela task_estado quando a chave DIP vai para ON
+// Chamada pela task_jogo quando a chave DIP vai para ON
 void rotina_ligamento_sistema(void)
 {
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);
-    sistema.estado          = ESTADO_PARADO;
+    sistema.estado          = ESTADO_STANDBY;
+    sistema.estado_desde_ms = agora_ms();
     sistema.pagina          = PAG_PRINCIPAL;
-    sistema.ligado_desde_ms = agora_ms();
     xSemaphoreGive(mutex_sistema);
 
     for (size_t i = 0; i < QTD_OPERACIONAIS; i++) {
         if (*tasks_operacionais[i] != NULL) vTaskResume(*tasks_operacionais[i]);
     }
-    printf("[Sistema] Bebedouro LIGADO. Tasks de atuacao retomadas.\n");
+    printf("[Sistema] Maquina LIGADA. task_atuadores retomada.\n");
 }
 
 const char *estado_nome(estado_sistema_t estado)
 {
-    static const char *nomes[] = { "DESLIGADO", "PARADO", "NATURAL", "GELADA" };
+    static const char *nomes[] = { "DESLIGADO", "STANDBY", "JOGANDO", "GARRA", "RESULTADO",
+                                   "RESFRIANDO" };
     return nomes[estado];
+}
+
+const char *fase_nome(fase_garra_t fase)
+{
+    static const char *nomes[] = { "DESCENDO", "FECHANDO", "SUBINDO", "LEVANDO", "SOLTANDO" };
+    return nomes[fase];
 }
 
 int64_t agora_ms(void)

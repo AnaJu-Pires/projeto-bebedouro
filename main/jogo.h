@@ -1,0 +1,66 @@
+/*
+ * jogo.h - regras do jogo de garra, sem nada de FreeRTOS nem de hardware.
+ *
+ * Funções "puras": recebem números e devolvem números. Por isso dá para explicar
+ * (e testar no PC) cada regra separada da parte de tempo real.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "config_pelucia.h"
+
+typedef enum {
+    DIF_FACIL = 0,      // LED verde  (igual ao original)
+    DIF_NORMAL,         // LED azul   (no original era o amarelo)
+    DIF_DIFICIL,        // LED vermelho
+    DIF_QTD
+} dificuldade_t;
+
+typedef enum {
+    PELUCIA_URSO = 0,
+    PELUCIA_COELHO,
+    PELUCIA_GATO,
+    PELUCIA_TIPOS
+} tipo_pelucia_t;
+
+typedef struct {
+    uint8_t        x, y;    // 0..100
+    tipo_pelucia_t tipo;
+} pelucia_t;
+
+typedef enum {
+    PEGADA_ERROU = 0,       // longe demais: a garra fecha no vazio
+    PEGADA_RASPAO,          // entre 1x e 2x a margem: pegou, mas pode escorregar
+    PEGADA_FIRME,           // dentro da margem
+} pegada_t;
+
+// Gerador de números aleatórios usado pelo jogo (no ESP32 é o esp_random, por hardware)
+typedef uint32_t (*gerador_aleatorio_t)(void);
+
+const char *jogo_nome_dificuldade(dificuldade_t dif);
+int   jogo_qtd_pelucias(dificuldade_t dif);
+bool  jogo_pelucias_escondidas(dificuldade_t dif);     // DIFÍCIL: só o radar ajuda
+
+// Sorteia 'qtd' pelúcias sem deixar duas muito perto uma da outra
+void  jogo_sortear_pelucias(pelucia_t *pelucias, int qtd, gerador_aleatorio_t aleatorio);
+
+// Índice da pelúcia mais próxima de (x, y) e a distância até ela
+int   jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, float *distancia);
+
+// Margem de acerto (unidades do campo). Turbo = margem x1,5.
+float jogo_margem(dificuldade_t dif, bool turbo);
+
+pegada_t jogo_avaliar_pegada(float distancia, float margem);
+
+// Chance (0..100 %) de a pelúcia escorregar enquanto a garra sobe
+int   jogo_chance_escorregar(dificuldade_t dif, pegada_t pegada, bool turbo);
+
+uint32_t jogo_pontos(dificuldade_t dif, int segundos_restantes);
+
+// Anda 'atual' em direção a 'alvo' sem passar da velocidade máxima. Devolve a nova
+// posição e escreve a velocidade usada (unidades/s, sempre >= 0).
+float jogo_mover_eixo(float atual, float alvo, float vel_max, float dt_s, float *velocidade);
+
+// Meio período (ms) do pisca do LED radar: perto = rápido, longe = devagar (igual ao original)
+uint32_t jogo_radar_meio_periodo_ms(float distancia);

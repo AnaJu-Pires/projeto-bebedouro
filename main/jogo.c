@@ -1,0 +1,112 @@
+/* jogo.c - regras do jogo de garra (sem FreeRTOS e sem hardware) */
+#include <math.h>
+#include "jogo.h"
+
+const char *jogo_nome_dificuldade(dificuldade_t dif)
+{
+    static const char *nomes[DIF_QTD] = { "FACIL", "NORMAL", "DIFICIL" };
+    return dif < DIF_QTD ? nomes[dif] : "?";
+}
+
+int jogo_qtd_pelucias(dificuldade_t dif)
+{
+    static const int qtd[DIF_QTD] = { PELUCIAS_FACIL, PELUCIAS_NORMAL, PELUCIAS_DIFICIL };
+    return qtd[dif];
+}
+
+bool jogo_pelucias_escondidas(dificuldade_t dif)
+{
+    return dif == DIF_DIFICIL;
+}
+
+static int sortear_entre(int min, int max, gerador_aleatorio_t aleatorio)
+{
+    return min + (int)(aleatorio() % (uint32_t)(max - min + 1));
+}
+
+void jogo_sortear_pelucias(pelucia_t *pelucias, int qtd, gerador_aleatorio_t aleatorio)
+{
+    for (int i = 0; i < qtd; i++) {
+        // Tenta algumas vezes achar um lugar longe das outras; se não achar, fica o último
+        for (int tentativa = 0; tentativa < 30; tentativa++) {
+            pelucias[i].x = (uint8_t)sortear_entre(CAMPO_MIN, CAMPO_MAX, aleatorio);
+            pelucias[i].y = (uint8_t)sortear_entre(CAMPO_MIN, CAMPO_MAX, aleatorio);
+            bool longe = true;
+            for (int j = 0; j < i; j++) {
+                float dx = (float)pelucias[i].x - pelucias[j].x;
+                float dy = (float)pelucias[i].y - pelucias[j].y;
+                if (sqrtf(dx * dx + dy * dy) < PELUCIAS_DISTANCIA_MIN) longe = false;
+            }
+            if (longe) break;
+        }
+        pelucias[i].tipo = (tipo_pelucia_t)(aleatorio() % PELUCIA_TIPOS);
+    }
+}
+
+int jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, float *distancia)
+{
+    int melhor = -1;
+    float menor = 1e9f;
+    for (int i = 0; i < qtd; i++) {
+        float dx = x - pelucias[i].x;
+        float dy = y - pelucias[i].y;
+        float d = sqrtf(dx * dx + dy * dy);    // distância em linha reta (Pitágoras)
+        if (d < menor) {
+            menor = d;
+            melhor = i;
+        }
+    }
+    if (distancia) *distancia = menor;
+    return melhor;
+}
+
+float jogo_margem(dificuldade_t dif, bool turbo)
+{
+    static const int margem[DIF_QTD] = { MARGEM_FACIL, MARGEM_NORMAL, MARGEM_DIFICIL };
+    float m = (float)margem[dif];
+    return turbo ? m * TURBO_MARGEM_X10 / 10.0f : m;
+}
+
+pegada_t jogo_avaliar_pegada(float distancia, float margem)
+{
+    if (distancia <= margem)        return PEGADA_FIRME;
+    if (distancia <= 2.0f * margem) return PEGADA_RASPAO;
+    return PEGADA_ERROU;
+}
+
+int jogo_chance_escorregar(dificuldade_t dif, pegada_t pegada, bool turbo)
+{
+    static const int firme[DIF_QTD]  = { ESCORREGA_FIRME_FACIL, ESCORREGA_FIRME_NORMAL,
+                                         ESCORREGA_FIRME_DIFICIL };
+    static const int raspao[DIF_QTD] = { ESCORREGA_RASPAO_FACIL, ESCORREGA_RASPAO_NORMAL,
+                                         ESCORREGA_RASPAO_DIFICIL };
+    switch (pegada) {
+    case PEGADA_FIRME:  return turbo ? 0 : firme[dif];
+    case PEGADA_RASPAO: return turbo ? ESCORREGA_TURBO_RASPAO : raspao[dif];
+    default:            return 100;   // não pegou nada
+    }
+}
+
+uint32_t jogo_pontos(dificuldade_t dif, int segundos_restantes)
+{
+    if (segundos_restantes < 0) segundos_restantes = 0;
+    return (uint32_t)(PONTOS_POR_NIVEL * ((int)dif + 1) + PONTOS_POR_SEGUNDO * segundos_restantes);
+}
+
+float jogo_mover_eixo(float atual, float alvo, float vel_max, float dt_s, float *velocidade)
+{
+    float diferenca = alvo - atual;
+    float passo_max = vel_max * dt_s;
+    float passo;
+    if (fabsf(diferenca) <= passo_max) passo = diferenca;          // chega neste passo
+    else passo = diferenca > 0 ? passo_max : -passo_max;           // anda o máximo
+    if (velocidade) *velocidade = dt_s > 0 ? fabsf(passo) / dt_s : 0;
+    return atual + passo;
+}
+
+uint32_t jogo_radar_meio_periodo_ms(float distancia)
+{
+    // Original: map(distancia, 0, 100, 50, 1000). Aqui o máximo é 600 ms para dar ritmo.
+    if (distancia > 100) distancia = 100;
+    return 50 + (uint32_t)(distancia * 550.0f / 100.0f);
+}

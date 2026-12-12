@@ -1,7 +1,7 @@
 /*
- * desenhos.c - ilustrações feitas só com as primitivas do driver do OLED
+ * desenhos.c - ilustrações da máquina de pelúcia, feitas só com as primitivas do OLED
  * (pixel, linha, círculo, retângulo e bitmaps pequenos). 'quadro' é o contador de
- * quadros da task_oled (~10 por segundo) e serve para animar.
+ * quadros da task_display (~10 por segundo) e serve para animar.
  */
 #include <math.h>
 #include "desenhos.h"
@@ -12,12 +12,10 @@
 
 // ---------------- bitmaps (1 = pixel aceso, bit mais significativo à esquerda) ----------------
 static const uint8_t bmp_gota[]          = { 0x20, 0x20, 0x70, 0x70, 0xF8, 0xF8, 0x70 };      // 5x7
-static const uint8_t bmp_floco[]         = { 0x10, 0x92, 0x54, 0x38, 0x54, 0x92, 0x10 };      // 7x7 (floco de neve)
 static const uint8_t bmp_coracao[]       = { 0x6C, 0xFE, 0xFE, 0x7C, 0x38, 0x10 };            // 7x6
 static const uint8_t bmp_coracao_mini[]  = { 0x50, 0xF8, 0xF8, 0x70, 0x20 };                  // 5x5
 
 void icone_gota(int x, int y)                  { oled_bitmap(x, y, bmp_gota, 5, 7, true); }
-void icone_floco(int x, int y)                 { oled_bitmap(x, y, bmp_floco, 7, 7, true); }
 void icone_coracao(int x, int y)               { oled_bitmap(x, y, bmp_coracao, 7, 6, true); }
 
 // Arco de circunferência de 'de' a 'ate' graus (0° = direita, 90° = para baixo)
@@ -116,70 +114,6 @@ void desenho_carinha(int cx, int cy, int r, expressao_t expressao, uint32_t quad
     }
 }
 
-// ---------------- copo ----------------
-
-void desenho_copo(int x, int y, int nivel_pct, bool gelada, uint32_t quadro){
-    // Copo de 20x26 px, mais largo em cima (trapézio): canto superior esquerdo em (x, y)
-    const int altura = 26;
-    oled_linha(x, y, x + 3, y + altura - 1, true);              // lateral esquerda
-    oled_linha(x + 19, y, x + 16, y + altura - 1, true);        // lateral direita
-    oled_linha_h(x + 3, y + altura - 1, 14, true);              // fundo
-    oled_linha_h(x + 3, y + altura - 2, 14, true);              // fundo grosso
-
-    if (nivel_pct > 100) nivel_pct = 100;
-    if (nivel_pct > 0) {
-        int util   = altura - 4;
-        int linhas = (util * nivel_pct + 99) / 100;
-        int topo   = y + altura - 2 - linhas;
-        for (int yy = topo; yy < y + altura - 2; yy++) {
-            int recuo = (yy - y) * 3 / altura + 1;              // acompanha a parede inclinada
-            for (int xx = x + recuo + 1; xx < x + 19 - recuo; xx++) {
-                // água pontilhada; a superfície ondula
-                if (yy == topo) {
-                    if ((xx + (int)quadro) % 4 != 0) oled_pixel(xx, yy, true);
-                } else if ((xx + yy) % 2 == 0) {
-                    oled_pixel(xx, yy, true);
-                }
-            }
-        }
-        if (gelada && nivel_pct > 30) {                         // cubos de gelo boiando
-            int gy = topo + 2 + (int)((quadro / 6) % 2);
-            oled_retangulo_cheio(x + 5, gy, 4, 4, false);
-            oled_retangulo(x + 5, gy, 4, 4, true);
-            oled_retangulo_cheio(x + 11, gy + 1, 4, 4, false);
-            oled_retangulo(x + 11, gy + 1, 4, 4, true);
-        }
-    }
-}
-
-void desenho_gotejando(int x, int y_bico, int y_fim, uint32_t quadro, int vazao_pct){
-    // Bico da torneira do bebedouro
-    oled_retangulo_cheio(x - 5, y_bico - 4, 11, 3, true);
-    oled_retangulo_cheio(x - 2, y_bico - 1, 5, 2, true);
-
-    int altura = y_fim - y_bico - 2;
-    if (altura <= 0 || vazao_pct <= 0) return;
-    if (vazao_pct > 100) vazao_pct = 100;
-
-    // Quanto maior a vazão, mais rápido a água desce: 1 px/quadro (1 %) até 6 px/quadro (100 %)
-    uint32_t descida = quadro * (uint32_t)(1 + vazao_pct * 5 / 100);
-
-    if (vazao_pct >= 75) {
-        // vazão alta: fio contínuo de água; as falhas descem na velocidade da água
-        int fase = (int)(descida % 7);
-        for (int yy = y_bico + 1; yy < y_fim; yy++) {
-            if ((yy - fase + 7) % 7 != 0) oled_pixel(x, yy, true);
-        }
-        return;
-    }
-    int gotas = 2 + vazao_pct * 3 / 100;   // 2 a 4 gotas no ar
-    for (int k = 0; k < gotas; k++) {
-        int yy = y_bico + 2 + (int)((descida + (uint32_t)(k * altura / gotas)) % (uint32_t)altura);
-        oled_pixel(x, yy, true);
-        oled_pixel(x, yy + 1, true);
-    }
-}
-
 // ---------------- instrumentos ----------------
 
 void desenho_termometro(int x, int y, int h, int pct){
@@ -212,22 +146,76 @@ void desenho_zzz(int x, int y, uint32_t quadro){
     }
 }
 
-void desenho_tanque(int x, int y, int largura, int altura, int pct, uint32_t quadro){
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    oled_retangulo(x, y, largura, altura, true);
-    int util  = altura - 4;
-    int cheio = util * pct / 100;
-    int topo  = y + 2 + util - cheio;
-    for (int yy = topo; yy < y + altura - 2; yy++) {
-        // água "pontilhada" para não parecer café
-        for (int xx = x + 2; xx < x + largura - 2; xx++) {
-            if (yy == topo || ((xx + yy) % 2 == 0)) oled_pixel(xx, yy, true);
-        }
+// ---------------- pelúcias ----------------
+
+// Pelúcias pequenas 8x8 (vista de cima no campo). Os "buracos" são os olhos e o focinho.
+static const uint8_t bmp_pelucias[PELUCIA_TIPOS][8] = {
+    [PELUCIA_URSO]   = { 0x66, 0xFF, 0xFF, 0xDB, 0xFF, 0xE7, 0x7E, 0x3C },   // orelhas redondas
+    [PELUCIA_COELHO] = { 0x24, 0x24, 0x24, 0x7E, 0xDB, 0xFF, 0xE7, 0x7E },   // orelhas compridas
+    [PELUCIA_GATO]   = { 0x81, 0xC3, 0xFF, 0xDB, 0xFF, 0xE7, 0x7E, 0x3C },   // orelhas pontudas
+};
+
+void desenho_pelucia_mini(int cx, int cy, tipo_pelucia_t tipo, bool cor){
+    oled_bitmap(cx - 4, cy - 4, bmp_pelucias[tipo % PELUCIA_TIPOS], 8, 8, cor);
+}
+
+void desenho_urso(int cx, int cy, int r, expressao_t expressao, uint32_t quadro){
+    // Orelhas (desenhadas antes: a carinha apaga o que ficar dentro do rosto)
+    int ox = r * 7 / 10, oy = r * 3 / 4, ro = r / 3 + 1;
+    for (int lado = -1; lado <= 1; lado += 2) {
+        oled_circulo_cheio(cx + lado * ox, cy - oy, ro, true);
+        oled_circulo_cheio(cx + lado * ox, cy - oy, ro - 2, false);
+        oled_pixel(cx + lado * ox, cy - oy, true);
     }
-    if (cheio > 2) {   // ondinha na superfície
-        for (int xx = x + 2; xx < x + largura - 2; xx++) {
-            oled_pixel(xx, topo - 1 + ((xx + (int)quadro) % 4 == 0 ? 0 : 1), true);
+    desenho_carinha(cx, cy, r, expressao, quadro);
+}
+
+// ---------------- garra ----------------
+
+// Mira da garra vista de cima: cruz no centro e círculo pontilhado = zona de pegada
+void desenho_garra_topo(int cx, int cy, int raio_zona, uint32_t quadro){
+    for (int a = 0; a < 360; a += 15) {                       // círculo pontilhado girando
+        int ang = a + (int)(quadro * 5) % 15;
+        float rad = ang * PI_F / 180.0f;
+        oled_pixel(cx + (int)lroundf(raio_zona * cosf(rad)), cy + (int)lroundf(raio_zona * sinf(rad)), true);
+    }
+    oled_retangulo_cheio(cx - 3, cy - 3, 7, 7, false);        // fundo limpo para a garra
+    oled_linha_h(cx - 3, cy, 7, true);
+    oled_linha_v(cx, cy - 3, 7, true);
+    oled_retangulo(cx - 1, cy - 1, 3, 3, true);
+}
+
+// Garra vista de lado. (x, y) = ponto onde o cabo prende. abertura 0 = fechada, 100 = aberta.
+void desenho_garra_lado(int x, int y, int abertura){
+    if (abertura < 0) abertura = 0;
+    if (abertura > 100) abertura = 100;
+    oled_retangulo_cheio(x - 4, y, 9, 3, true);               // corpo
+    int abre = 2 + abertura * 5 / 100;                        // quanto os braços se afastam
+    for (int lado = -1; lado <= 1; lado += 2) {
+        int x_cotovelo = x + lado * (3 + abre);
+        int x_ponta    = x + lado * (abertura > 30 ? 2 + abre / 2 : 1);
+        oled_linha(x + lado * 3, y + 3, x_cotovelo, y + 7, true);
+        oled_linha(x_cotovelo, y + 7, x_ponta, y + 11, true);
+    }
+}
+
+// Monte de pelúcias no fundo da máquina (vista de lado), a partir de x, com a base em y
+void desenho_monte(int x, int y, int largura){
+    int tipo = 0;
+    for (int px = x + 4; px < x + largura - 3; px += 9) {
+        desenho_pelucia_mini(px, y - 4, (tipo_pelucia_t)(tipo++ % PELUCIA_TIPOS), true);
+        if (px + 9 < x + largura - 8) {
+            desenho_pelucia_mini(px + 4, y - 11, (tipo_pelucia_t)(tipo % PELUCIA_TIPOS), true);
         }
     }
 }
+
+// ---------------- ícones ----------------
+
+static const uint8_t bmp_vento[]  = { 0x0C, 0x12, 0x02, 0xFC, 0x00, 0xF8, 0x04, 0x18 };  // 7x8
+static const uint8_t bmp_trofeu[] = { 0xFE, 0xFE, 0xFE, 0x7C, 0x38, 0x10, 0x38, 0x7C };  // 7x8
+static const uint8_t bmp_raio[]   = { 0x18, 0x30, 0x60, 0xFC, 0x18, 0x30, 0x60, 0x40 };  // 6x8
+
+void icone_vento(int x, int y)  { oled_bitmap(x, y, bmp_vento, 7, 8, true); }
+void icone_trofeu(int x, int y) { oled_bitmap(x, y, bmp_trofeu, 7, 8, true); }
+void icone_raio(int x, int y)   { oled_bitmap(x, y, bmp_raio, 6, 8, true); }

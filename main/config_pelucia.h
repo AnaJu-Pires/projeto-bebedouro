@@ -1,0 +1,104 @@
+/*
+ * config_pelucia.h - todos os números da máquina de pelúcia em um lugar só.
+ *
+ * Jogo baseado no projeto "maquinaPelucia" do Lucas (superloop com 2 botões, 3 LEDs,
+ * potenciômetro e buzzer): alvo sorteado, POT move a garra no eixo escolhido,
+ * BT1 troca o eixo, BT2 desce a garra, margem de acerto pela dificuldade e LED "radar".
+ * Aqui o jogo ganhou a placa inteira: OLED, DHT11, relé, PWM, chave DIP, UART e NVS.
+ */
+#pragma once
+
+// ---------------- LEDs (cor de cada LED da placa) ----------------
+// LED1 = GPIO26, LED2 = GPIO27, LED3 = GPIO14. Se a ordem das cores na sua placa
+// for outra, troque só estes índices.
+#define LED_VERMELHO              0      // eixo X / dificuldade DIFÍCIL / bobina quente
+#define LED_VERDE                 1      // RADAR / dificuldade FÁCIL
+#define LED_AZUL                  2      // eixo Y / dificuldade NORMAL
+
+// ---------------- campo de jogo ----------------
+// Coordenadas lógicas de 0 a 100 nos dois eixos (iguais ao projeto original).
+#define CAMPO_MIN                 6      // pelúcias nunca nascem coladas na parede
+#define CAMPO_MAX                 94
+#define PELUCIAS_MAX              4
+#define PELUCIAS_DISTANCIA_MIN    18     // distância mínima entre duas pelúcias sorteadas
+
+// ---------------- partida ----------------
+#define TEMPO_PARTIDA_S           30     // original: 60 s (ficou mais dinâmico para a banca)
+#define TEMPO_TIC_FINAL_S         10     // últimos 10 s: um bipe por segundo
+
+// ---------------- motor do carrinho (PWM no J5) ----------------
+// A garra não pula para onde o POT está: ela anda até lá na velocidade do motor.
+// O PWM do J5 é proporcional à velocidade em que o carrinho está andando.
+#define GARRA_VELOCIDADE_MAX      55.0f  // unidades do campo por segundo
+#define MOTOR_PCT_MIN_ANDANDO     35     // abaixo disso um motor DC real nem sai do lugar
+#define MOTOR_PCT_GUINCHO         70     // descendo / subindo a garra
+#define MOTOR_PCT_LEVANDO         55     // levando até a saída de prêmios
+#define MOTOR_RAMPA_PCT_POR_PASSO 10     // partida suave: 0 -> 100 % em 10 passos de 20 ms
+
+// ---------------- sequência da garra (milissegundos) ----------------
+#define FASE_DESCENDO_MS          1400
+#define FASE_FECHANDO_MS          600    // relé liga aqui (eletroímã/solenoide da garra)
+#define FASE_SUBINDO_MS           1400
+#define FASE_LEVANDO_MS           1100
+#define FASE_SOLTANDO_MS          600    // relé desliga aqui
+#define RESULTADO_MS              4500   // tela de resultado antes de voltar ao standby
+
+// ---------------- dificuldade ----------------
+// margem   = distância máxima (unidades) entre a garra e a pelúcia para pegar FIRME
+// raspão   = até 2x a margem: a garra pega, mas pode escorregar
+// pelúcias = quantas aparecem; no DIFÍCIL elas ficam escondidas (só o radar ajuda)
+#define MARGEM_FACIL              9
+#define MARGEM_NORMAL             6
+#define MARGEM_DIFICIL            4
+#define PELUCIAS_FACIL            4
+#define PELUCIAS_NORMAL           3
+#define PELUCIAS_DIFICIL          2
+#define ESCORREGA_FIRME_FACIL     0      // chance (%) de escorregar com pegada firme
+#define ESCORREGA_FIRME_NORMAL    15
+#define ESCORREGA_FIRME_DIFICIL   30
+#define ESCORREGA_RASPAO_FACIL    50     // chance (%) de escorregar pegando de raspão
+#define ESCORREGA_RASPAO_NORMAL   65
+#define ESCORREGA_RASPAO_DIFICIL  80
+
+// ---------------- pontuação ----------------
+#define PONTOS_POR_NIVEL          100    // prêmio: 100 (fácil), 200 (normal), 300 (difícil)
+#define PONTOS_POR_SEGUNDO        5      // + 5 por segundo que sobrou no relógio
+
+// ---------------- DHT11: sopro = GARRA TURBO ----------------
+// O ar que sai do pulmão é quase saturado de vapor. Soprando no DHT11 a umidade sobe
+// 10 a 40 pontos em 1 ou 2 leituras. Se subir LIMIAR acima da média lenta (a "base"),
+// é sopro: na partida em andamento a garra vira TURBO (margem x1,5 e não escorrega
+// pegando firme; de raspão a chance cai para ESCORREGA_TURBO_RASPAO).
+#define SOPRO_LIMIAR_UR           8      // pontos de umidade acima da base
+#define SOPRO_BASE_ALFA           0.10f  // média móvel exponencial da base (sem sopro)
+#define SOPRO_RECALIBRA_S         40     // sopro "eterno" (ambiente mudou): base = leitura
+#define TURBO_MARGEM_X10          15     // margem x1,5
+#define ESCORREGA_TURBO_RASPAO    25
+#define DHT_PERIODO_MS            1000   // o DHT11 não aceita leitura mais rápida que 1 s
+
+// ---------------- proteção térmica da bobina da garra (relé K1) ----------------
+// A placa não mede a bobina; a temperatura é ESTIMADA (modelo de 1ª ordem, lei de Newton)
+// partindo da temperatura ambiente medida pelo DHT11:
+//   dT/dt = AQUECE * rele  -  RESFRIA * (T - T_ambiente)
+// Acima de QUENTE a máquina não aceita ficha até a bobina voltar a FRIA.
+// Na prática: 3 jogadas rápidas seguidas aquecem a bobina e a máquina pede ~30 s de pausa.
+#define BOBINA_AQUECE_C_POR_S     6.0f
+#define BOBINA_RESFRIA_POR_S      0.03f
+#define BOBINA_QUENTE_C           60.0f
+#define BOBINA_FRIA_C             42.0f
+#define TEMP_PADRAO_C             25     // usada enquanto o DHT11 não respondeu
+
+// ---------------- botões e potenciômetro ----------------
+#define DEBOUNCE_MS               40
+#define BOTAO_LONGO_MS            1500   // BT1 segurado no standby: páginas de informação
+#define PAGINA_VOLTA_MS           20000  // páginas voltam sozinhas para a tela principal
+#define POT_ESCALA                4096
+#define AMOSTRAS_ADC              16     // média de 16 leituras sem a maior e a menor
+
+// ---------------- conferências em tempo de compilação ----------------
+_Static_assert(LED_VERMELHO != LED_VERDE && LED_VERDE != LED_AZUL && LED_AZUL != LED_VERMELHO,
+               "cada cor precisa de um LED");
+_Static_assert(PELUCIAS_FACIL <= PELUCIAS_MAX && PELUCIAS_NORMAL <= PELUCIAS_MAX,
+               "aumente PELUCIAS_MAX");
+_Static_assert(BOBINA_FRIA_C < BOBINA_QUENTE_C, "histerese da bobina invertida");
+_Static_assert(AMOSTRAS_ADC > 2, "a media descarta 2 amostras");
