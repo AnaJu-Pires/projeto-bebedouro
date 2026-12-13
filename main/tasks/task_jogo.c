@@ -91,7 +91,7 @@ static void comecar_partida(void)
     sistema.novo_recorde = false;
     sistema.pontos = 0;
     sistema.inicio_partida_ms = agora_ms();
-    sistema.tempo_restante_s = TEMPO_PARTIDA_S;
+    sistema.tempo_restante_s = jogo_tempo_partida_s(dif);
     sopro_anterior = sistema.sopro;     // só vale sopro que começar DURANTE a partida
     ultimo_tic_s = -1;
 
@@ -277,7 +277,7 @@ static void passo_jogando(int64_t agora, float dt_s)
         ? MOTOR_PCT_MIN_ANDANDO + (int)((100 - MOTOR_PCT_MIN_ANDANDO) * vel / GARRA_VELOCIDADE_MAX)
         : 0;
 
-    // 2) Radar: pelúcia mais próxima
+    // 2) Pelúcia mais próxima (radar do DIFÍCIL e avaliação da pegada)
     sistema.mais_perto = jogo_mais_perto(sistema.pelucias, sistema.qtd_pelucias,
                                          sistema.garra_x, sistema.garra_y, &sistema.distancia);
 
@@ -287,14 +287,15 @@ static void passo_jogando(int64_t agora, float dt_s)
 
     // 4) Relógio: bipes nos últimos segundos e descida automática no fim
     int decorrido_ms = (int)(agora - sistema.inicio_partida_ms);
-    int restante = TEMPO_PARTIDA_S - decorrido_ms / 1000;
+    int total_s = jogo_tempo_partida_s(sistema.dificuldade);
+    int restante = total_s - decorrido_ms / 1000;
     if (restante < 0) restante = 0;
     sistema.tempo_restante_s = restante;
     if (restante <= TEMPO_TIC_FINAL_S && restante > 0 && restante != ultimo_tic_s) {
         ultimo_tic_s = restante;
         tocar_som(SOM_TIC);
     }
-    if (decorrido_ms >= TEMPO_PARTIDA_S * 1000) {
+    if (decorrido_ms >= total_s * 1000) {
         sistema.tempo_esgotou = true;
         definir_aviso("TEMPO ESGOTADO!", 1500);
         tocar_som(SOM_TEMPO_ESGOTADO);

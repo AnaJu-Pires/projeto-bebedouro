@@ -23,7 +23,11 @@
 #define PELUCIAS_DISTANCIA_MIN    18     // distância mínima entre duas pelúcias sorteadas
 
 // ---------------- partida ----------------
-#define TEMPO_PARTIDA_S           45     // original: 60 s. As pelúcias são invisíveis: só o LED radar guia
+// Original: 60 s. Fácil e normal mostram as pelúcias no OLED: 30 s bastam.
+// No difícil elas ficam escondidas e só o LED radar guia: mais tempo.
+#define TEMPO_PARTIDA_FACIL_S     30
+#define TEMPO_PARTIDA_NORMAL_S    30
+#define TEMPO_PARTIDA_DIFICIL_S   45
 #define TEMPO_TIC_FINAL_S         10     // últimos 10 s: um bipe por segundo
 
 // ---------------- motor do carrinho (PWM no J5) ----------------
@@ -47,8 +51,9 @@
 // ---------------- dificuldade ----------------
 // margem   = distância máxima (unidades) entre a garra e a pelúcia para pegar FIRME
 // raspão   = até 2x a margem: a garra pega, mas pode escorregar
-// pelúcias = quantas são sorteadas. Elas NUNCA aparecem no OLED durante a partida:
-//            a pista é o LED verde (radar). Só são reveladas depois da descida.
+// pelúcias = quantas são sorteadas. No FÁCIL e no NORMAL aparecem no OLED; no DIFÍCIL
+//            ficam escondidas e o LED verde vira RADAR (a única pista). Em todos os
+//            níveis a tela de revelação mostra onde estavam depois da descida.
 #define MARGEM_FACIL              9
 #define MARGEM_NORMAL             6
 #define MARGEM_DIFICIL            4

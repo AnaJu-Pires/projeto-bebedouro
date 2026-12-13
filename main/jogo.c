@@ -14,6 +14,18 @@ int jogo_qtd_pelucias(dificuldade_t dif)
     return qtd[dif];
 }
 
+bool jogo_pelucias_escondidas(dificuldade_t dif)
+{
+    return dif == DIF_DIFICIL;
+}
+
+int jogo_tempo_partida_s(dificuldade_t dif)
+{
+    static const int tempo[DIF_QTD] = { TEMPO_PARTIDA_FACIL_S, TEMPO_PARTIDA_NORMAL_S,
+                                        TEMPO_PARTIDA_DIFICIL_S };
+    return tempo[dif];
+}
+
 static int sortear_entre(int min, int max, gerador_aleatorio_t aleatorio)
 {
     return min + (int)(aleatorio() % (uint32_t)(max - min + 1));

@@ -8,8 +8,9 @@
  * LEDs (cores em config_pelucia.h):
  *   STANDBY    acende só o LED da dificuldade: verde = fácil, azul = normal, vermelho = difícil
  *   JOGANDO    vermelho = movendo eixo X, azul = movendo eixo Y (igual ao original)
- *              verde = RADAR: pisca mais rápido perto da pelúcia, aceso fixo dentro da margem
- *              turbo ativo: o radar fica "nervoso" (pisca duplo)
+ *              verde, FÁCIL/NORMAL: aceso = GARRA TURBO ativa
+ *              verde, DIFÍCIL: RADAR, pisca mais rápido perto da pelúcia, aceso fixo dentro
+ *              da margem (no turbo o radar fica "nervoso": pisca no dobro da velocidade)
  *   GARRA      descendo/subindo: corrida de LEDs | fechando: todos acesos
  *   RESULTADO  prêmio: festa (todos piscando) | derrota: vermelho piscando devagar
  *   RESFRIANDO vermelho "respirando" (bobina quente)
@@ -118,7 +119,13 @@ static void atualizar_leds(const dados_compartilhados_t *s, int64_t agora, bool 
         break;
 
     case ESTADO_JOGANDO: {
-        // Radar no LED verde (igual ao original: map(distancia) -> velocidade do pisca)
+        // FÁCIL/NORMAL: as pelúcias aparecem no OLED, então o LED verde não é radar:
+        // ele acende quando a GARRA TURBO está ativa (soprou no DHT11).
+        if (!jogo_pelucias_escondidas(s->dificuldade)) {
+            leds(!s->eixo_y, s->turbo, s->eixo_y);
+            break;
+        }
+        // DIFÍCIL: radar no LED verde (igual ao original: map(distancia) -> velocidade do pisca)
         float margem = jogo_margem(s->dificuldade, s->turbo);
         if (s->distancia <= margem) {
             *radar = true;

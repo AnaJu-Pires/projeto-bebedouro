@@ -30,15 +30,19 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 1. **Chave DIP em ON** liga a máquina. O OLED mostra o ursinho e "INSIRA FICHA".
 2. **BT2** troca a dificuldade. O LED da cor acende: verde = FÁCIL, azul = NORMAL,
    vermelho = DIFÍCIL.
-3. **BT1** é a ficha e começa a partida (45 s). As pelúcias são sorteadas no campo,
-   mas ficam **invisíveis** no OLED em todos os níveis.
+3. **BT1** é a ficha e começa a partida (30 s; 45 s no difícil). As pelúcias são
+   sorteadas no campo. No fácil e no normal elas aparecem no OLED; no **difícil ficam
+   escondidas**.
 4. O **POT** move a garra. O carrinho anda até a posição do POT na velocidade do motor.
    **BT1** troca o eixo (LED vermelho = X, LED azul = Y).
-5. O **LED verde (radar) é a pista principal**, como no original. Ele pisca mais rápido
-   quanto mais perto da pelúcia mais próxima e fica aceso fixo quando a garra está
-   dentro da margem. O OLED não mostra a distância: o jogador tem que olhar o LED.
+5. O **LED verde** muda de papel conforme o nível:
+   - **Difícil:** é o **radar**, como no original, e a única pista. Pisca mais rápido
+     quanto mais perto da pelúcia mais próxima e fica aceso fixo dentro da margem.
+   - **Fácil e normal:** as pelúcias já aparecem no OLED, então ele não é radar. Ele
+     **acende quando a GARRA TURBO está ativa**.
 6. **Soprar no DHT11** durante a partida ativa a **GARRA TURBO**: a margem fica 1,5 vez
-   maior e a pegada firme não escorrega.
+   maior e a pegada firme não escorrega. No OLED aparece "SOPRO! GARRA TURBO" no rodapé,
+   "TURBO!" no painel e o círculo da margem cresce.
 7. **BT2** desce a garra. Se o tempo acabar, ela desce sozinha.
 8. A garra desce, fecha, sobe (a pelúcia **pode escorregar**), leva até a saída e solta.
 9. O OLED **revela onde as pelúcias estavam** (2,5 s), com um "X" onde a garra desceu.
@@ -50,7 +54,9 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 | | Fácil | Normal | Difícil |
 |---|---|---|---|
 | LED no standby | verde | azul | vermelho |
-| Pelúcias escondidas no campo | 4 | 3 | 2 |
+| Pelúcias no campo | 4, visíveis | 3, visíveis | 2, **escondidas** |
+| LED verde na partida | turbo ativo | turbo ativo | **radar** |
+| Tempo da partida | 30 s | 30 s | 45 s |
 | Margem para pegada firme | 9 | 6 | 4 |
 | Chance de escorregar com pegada firme | 0 % | 15 % | 30 % |
 | Chance de escorregar "de raspão" (até 2× a margem) | 50 % | 65 % | 80 % |
@@ -147,7 +153,7 @@ o driver de potência ficam separados.
 ## 7. Máquina de estados (task_jogo)
 
 ```
-            DIP ON                 BT1 (ficha)               BT2 ou 45 s
+            DIP ON                 BT1 (ficha)               BT2 ou tempo
  DESLIGADO --------> STANDBY ------------------> JOGANDO -----------------> GARRA
      ^                ^   ^                                                   |
      | DIP OFF        |   | bobina esfriou                          5 fases   |
@@ -222,10 +228,11 @@ Imagem com todas as telas: [docs/telas_oled.png](docs/telas_oled.png).
 - **Abertura:** a garra desce e pega o ursinho.
 - **Standby:** o ursinho muda de expressão, mostra a dificuldade, o recorde e os prêmios,
   e o rodapé pisca "INSIRA FICHA".
-- **Jogando (vista de cima):** campo 64×64 só com a mira da garra e um **círculo do
-  tamanho da margem**. As pelúcias ficam **invisíveis**: a pista é o LED verde. No turbo
-  o círculo cresce. Uma linha pontilhada mostra o eixo que o POT move. À direita ficam
-  o cronômetro, a letra do nível, o eixo, o lembrete "RADAR:LED" e o "sopre!/TURBO!".
+- **Jogando (vista de cima):** campo 64×64 com as pelúcias (urso, coelho, gato), a mira
+  da garra e um **círculo do tamanho da margem**. No **difícil** as pelúcias ficam
+  escondidas e a pista é o LED verde. No turbo o círculo cresce. Uma linha pontilhada
+  mostra o eixo que o POT move. À direita ficam o cronômetro, a letra do nível, o eixo,
+  a margem (ou "RADAR:LED" no difícil) e o "sopre!/TURBO!".
 - **Garra (vista de lado):** trilho, carrinho, cabo, garra abrindo e fechando, monte de
   pelúcias, saída OUT, pelúcia presa, escorregando ou caindo na saída.
 - **Revelação:** o mesmo campo mostrando as pelúcias (urso, coelho, gato), um "X" onde a
@@ -268,15 +275,18 @@ Desligando e ligando a placa, o recorde continua lá.
 
 1. Ligue com a DIP em OFF: o ursinho dorme. Passe a DIP para ON: som de ligar e standby.
 2. BT2 algumas vezes: o LED troca de cor e o OLED mostra o nível e quantas pelúcias.
-3. BT1 (ficha) no NORMAL: mova o POT e troque o eixo com BT1. Mostre que o campo não
-   tem pelúcias e que a pista é o LED verde acelerando perto delas.
-4. **Sopre no DHT11:** "SOPRO! GARRA TURBO", o círculo cresce e o radar fica nervoso.
+3. BT1 (ficha) no NORMAL: mostre o campo com as pelúcias, mova o POT, troque o eixo com
+   BT1 e mostre o círculo da margem.
+4. **Sopre no DHT11:** "SOPRO! GARRA TURBO", o círculo cresce e o LED verde acende.
 5. BT2: garra desce, relé estala ao fechar, motor gira, pelúcia escorrega ou sai no OUT.
-6. Mostre a revelação (onde estavam), o resultado e o recorde. Segure BT1 para ver as páginas (NVS e Sensores).
-7. Jogue 3 vezes rápido: aparece "GARRA ESFRIANDO" (proteção térmica estimada).
-8. Durante a partida, passe a DIP para OFF: motor e relé param na hora e a tabela de
+6. Mostre a revelação, o resultado e o recorde. Segure BT1 para ver as páginas (NVS e
+   Sensores).
+7. Jogue uma no DIFÍCIL: as pelúcias somem e o LED verde vira radar (pisca mais rápido
+   perto delas). Depois da descida, a revelação mostra onde estavam.
+8. Jogue 3 vezes rápido: aparece "GARRA ESFRIANDO" (proteção térmica estimada).
+9. Durante a partida, passe a DIP para OFF: motor e relé param na hora e a tabela de
    tasks mostra `task_atuadores SUSPENSA`.
-9. No J4 (conversor USB-serial), mande `FICHA`, `SOPRO` e `GARRA`.
+10. No J4 (conversor USB-serial), mande `FICHA`, `SOPRO` e `GARRA`.
 
 ## 14. Limitações conhecidas (para responder com segurança)
 

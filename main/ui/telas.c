@@ -8,8 +8,8 @@
  *   y 56..63  RODAPÉ          dica dos botões; avisos rápidos aparecem aqui, invertidos
  *
  * As telas do JOGO usam a tela inteira:
- *   JOGANDO  vista de CIMA: campo 64x64 à esquerda só com a mira da garra (as pelúcias
- *            são INVISÍVEIS: a pista é o LED verde), painel à direita (cronômetro, eixo, turbo)
+ *   JOGANDO  vista de CIMA: campo 64x64 à esquerda com as pelúcias (no DIFÍCIL ficam
+ *            escondidas e a pista é o LED verde) e a mira da garra; painel à direita
  *   REVELAÇÃO depois da garra: o mesmo campo mostrando onde as pelúcias estavam
  *   GARRA    vista de LADO: trilho, cabo, garra abrindo/fechando, monte de pelúcias
  *            e a saída de prêmios
@@ -134,8 +134,9 @@ static void tela_standby(const dados_compartilhados_t *s, uint32_t quadro){
     int largura = oled_texto_largura(txt, 1);
     texto_invertido(OLED_LARGURA - largura - 1, linha_y(0), txt);
 
-    // Quantas pelúcias estão escondidas no campo
-    snprintf(txt, sizeof(txt), "%d escondidas", jogo_qtd_pelucias(s->dificuldade));
+    // Quantas pelúcias e se estão escondidas (DIFÍCIL)
+    snprintf(txt, sizeof(txt), "%d %s", jogo_qtd_pelucias(s->dificuldade),
+             jogo_pelucias_escondidas(s->dificuldade) ? "escondidas" : "pelucias");
     oled_texto(COLUNA_TEXTO_X, linha_y(1) + 1, txt, 1, true);
 
     icone_trofeu(COLUNA_TEXTO_X, linha_y(2) + 2);
@@ -160,8 +161,8 @@ static void desenhar_campo(const dados_compartilhados_t *s, uint32_t quadro, boo
     // Saída de prêmios no canto (de onde a garra sai)
     for (int i = 0; i < 6; i++) oled_linha(1, 1 + i, 1 + i, 1, true);
 
-    // Pelúcias: invisíveis durante a partida (a pista é o LED radar); reveladas no fim
-    if (revelar) {
+    // Pelúcias: visíveis no FÁCIL/NORMAL; no DIFÍCIL só aparecem na revelação
+    if (revelar || !jogo_pelucias_escondidas(s->dificuldade)) {
         for (int i = 0; i < s->qtd_pelucias; i++) {
             desenho_pelucia_mini(campo_px(s->pelucias[i].x), campo_px(s->pelucias[i].y),
                                  s->pelucias[i].tipo, true);
@@ -199,15 +200,21 @@ static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
     }
     static const char *letra[DIF_QTD] = { "F", "N", "D" };          // nível no canto
     texto_invertido(OLED_LARGURA - 6, 1, letra[s->dificuldade]);
-    desenho_barra(PAINEL_X, 17, OLED_LARGURA - PAINEL_X, 5, s->tempo_restante_s * 100 / TEMPO_PARTIDA_S);
+    desenho_barra(PAINEL_X, 17, OLED_LARGURA - PAINEL_X, 5, s->tempo_restante_s * 100 / jogo_tempo_partida_s(s->dificuldade));
 
     // Eixo que o POT move agora (BT1 troca)
     texto_invertido(PAINEL_X + 1, 26, s->eixo_y ? "EIXO Y" : "EIXO X");
     snprintf(txt, sizeof(txt), "%d", (int)(s->eixo_y ? s->garra_y : s->garra_x));
     oled_texto(OLED_LARGURA - oled_texto_largura(txt, 1), 26, txt, 1, true);
 
-    // O radar é SÓ o LED verde: o OLED não entrega a distância
-    oled_texto(PAINEL_X, 37, "RADAR:LED", 1, true);
+    // DIFÍCIL: o radar é SÓ o LED verde (o OLED não entrega a distância)
+    // FÁCIL/NORMAL: mostra a margem de pegada (o tamanho do círculo)
+    if (jogo_pelucias_escondidas(s->dificuldade)) {
+        oled_texto(PAINEL_X, 37, "RADAR:LED", 1, true);
+    } else {
+        snprintf(txt, sizeof(txt), "margem %d", (int)jogo_margem(s->dificuldade, s->turbo));
+        oled_texto(PAINEL_X, 37, txt, 1, true);
+    }
 
     // Turbo (sopro no DHT11)
     if (s->turbo) {
