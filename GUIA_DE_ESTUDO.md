@@ -1,0 +1,724 @@
+# Guia de estudo: máquina de pelúcia com FreeRTOS
+
+Este guia é para **estudar e apresentar** o firmware da máquina de pelúcia. Ele explica:
+
+1. o que cada peça da placa faz no jogo;
+2. passo a passo, o que acontece desde que a placa liga até o prêmio cair na saída;
+3. como o FreeRTOS organiza tudo (tasks, prioridades, filas, semáforo, mutex, notificação,
+   suspensão), com trechos do código de verdade;
+4. o caminho completo de um clique e de um sopro, do sensor até o LED, o buzzer e o OLED;
+5. perguntas que o professor pode fazer, com respostas prontas para falar.
+
+O resumo técnico está em `EXPLICACAO_PROJETO.md`. As telas do OLED estão em
+`docs/telas_oled.png`.
+
+---
+
+## Parte 1. O que cada peça faz (em uma frase)
+
+| Peça | Função no jogo | De onde veio |
+|---|---|---|
+| **BT1** (GPIO23) | Standby: põe a **ficha**. Partida: **troca o eixo** X/Y. Segurado 1,5 s: páginas | Projeto do Lucas (+ páginas) |
+| **BT2** (GPIO18) | Standby: **troca o nível**. Partida: **desce a garra** | Projeto do Lucas |
+| **POT** (GPIO34) | **Joystick**: meio = parada, girar = anda, mais giro = mais rápido | Lucas usava como posição; aqui virou velocidade |
+| **LED vermelho** (GPIO26) | Standby: nível difícil. Partida: eixo X ativo | Lucas (cores adaptadas) |
+| **LED verde** (GPIO27) | Standby: nível fácil. Partida: **radar** no difícil, **turbo** no fácil/normal | Radar é do Lucas |
+| **LED azul** (GPIO14) | Standby: nível normal. Partida: eixo Y ativo | Novo |
+| **Buzzer ativo** (GPIO13) | Ritmos de bipes: ficha, tic-tac, garra, prêmio, recorde, turbo | Lucas tocava notas (buzzer passivo) |
+| **Chave DIP** (GPIO4) | Liga e desliga a máquina | Novo |
+| **DHT11** (GPIO25) | **Soprar = GARRA TURBO** e temperatura ambiente para a proteção térmica | Novo |
+| **Relé K1** (GPIO19) | **Garra**: liga = fecha (eletroímã/solenoide) | Novo |
+| **PWM no J5** (GPIO32) | **Motor** do carrinho e do guincho, com rampa | Novo |
+| **OLED** (I2C 21/22) | Campo visto de cima, garra de lado, revelação, prêmio, telas de fliperama | Novo |
+| **UART J4** (17/16) | Comandos de texto e telemetria CSV | Novo |
+| **NVS** (flash) | Guarda partidas, prêmios e recorde mesmo desligada | Novo |
+
+---
+
+## Parte 2. Passo a passo do funcionamento
+
+### Passo 0. Com o que alimentar a placa
+
+Conferido no layout da placa do Gabriel:
+
+- O ESP32 é alimentado **só pelo USB**. O pino 5V da DevKit não está ligado na placa.
+- A entrada **J1 (15 a 25 V)** passa pelo fusível F1, vira **+12 V** no LM7812 e **+5 V**
+  no LM7805.
+- **Precisam da fonte:** relé K1 (bobina de 12 V), buzzer (5 V), saída J5 (o PC817 e o
+  MOSFET puxam dos 12 V) e o +5 V do conector J4.
+- **Funcionam só com o USB:** LEDs, botões, DIP, POT, DHT11, OLED e os dados do J4.
+- Para **tudo** funcionar: **USB e fonte ao mesmo tempo**. Foi por isso que, no teste só
+  com USB, o relé não estalou e o buzzer não tocou.
+
+### Passo 1. A placa liga (`app_main`, em `main/main.c`)
+
+O `app_main` faz quatro coisas, nesta ordem:
+
+```c
+configurar_perifericos();   // 1) pinos, PWM, ADC, UART, DHT11, I2C e NVS por struct (placa.c)
+criar_recursos_rtos();      // 2) mutex, filas e semáforo (maquina.c)
+for (...) xTaskCreate(...); // 3) as 7 tasks, a partir de uma tabela
+xTaskNotifyGive(handle_task_jogo);  // 4) libera a task_jogo
+```
+
+A ordem importa: os recursos do RTOS precisam existir **antes** de qualquer task tentar
+usar uma fila ou o mutex. E a `task_jogo` só começa quando **todas** as tasks já foram
+criadas, porque se a DIP estiver em OFF no boot ela precisa do handle da
+`task_atuadores` para suspendê-la.
+
+### Passo 2. As tasks começam
+
+- A `task_display` mostra a **abertura**: uma ficha cai na fenda, a tela pisca e o
+  letreiro "PELUCIA" acende com "PRESS START".
+- A `task_entradas` lê a DIP e manda `EVT_DIP_LIGOU` ou `EVT_DIP_DESLIGOU` para a
+  `task_jogo`.
+- A `task_jogo` lê os recordes da **NVS** ("primeira vez" se nunca jogou).
+- A `task_ambiente` espera 1,2 s (o DHT11 precisa estabilizar) e faz a primeira leitura,
+  que vira a **base** da umidade e da temperatura.
+
+### Passo 3. Chave DIP em OFF: a máquina apagada
+
+- A `task_jogo` chama `rotina_desligamento_sistema()`: zera motor e relé, apaga os LEDs e
+  **suspende a `task_atuadores`** pelo handle.
+- O OLED mostra a máquina vista de frente com letreiro e vidro **apagados**, "DIP OFF",
+  o símbolo de power piscando e a temperatura e umidade do DHT11.
+
+### Passo 4. Chave DIP em ON: a máquina acesa (standby)
+
+- `rotina_ligamento_sistema()` **retoma** a `task_atuadores` e o estado vira STANDBY.
+- O OLED mostra uma tela **fixa**: a **mesma máquina, agora acesa** (lâmpadas correndo no
+  letreiro e a garra passeando no vidro), com o nível, o recorde e "INSIRA FICHA!"
+  piscando (alterna com a dica "BT1 ficha / BT2 nivel").
+- O LED da cor do nível acende: verde = fácil, azul = normal, vermelho = difícil.
+
+### Passo 5. BT2 no standby: escolher o nível
+
+Cada clique passa para o próximo nível e o menu de nível aparece por 4 s: três caixas
+(a escolhida fica acesa), quantas pelúcias, o tempo e o papel do LED verde.
+
+| | Fácil | Normal | Difícil |
+|---|---|---|---|
+| Pelúcias | 4, visíveis | 3, visíveis | 1, **escondida** |
+| LED verde | turbo ativo | turbo ativo | **radar** |
+| Tempo | 30 s | 30 s | 45 s |
+| Margem para pegada firme | 9 (linha reta) | 6 (linha reta) | 5 **em cada eixo** |
+| Chance de escorregar (firme / raspão) | 0 % / 50 % | 15 % / 65 % | 30 % / 80 % |
+| Pontos | 100 | 200 | 300 |
+
+### Passo 6. BT1 no standby: a ficha
+
+- Se a bobina da garra estiver quente, a ficha é **recusada** ("GARRA ESFRIANDO").
+- Senão, `comecar_partida()` sorteia as pelúcias (`esp_random`, o gerador de números
+  aleatórios por hardware), põe a garra no canto da saída (0, 0), zera o relógio e toca o
+  som da ficha.
+- Também decide se o sopro está **armado** (passo 9).
+
+### Passo 7. Mover a garra com o POT (joystick)
+
+A cada 50 ms a `task_entradas` lê o POT com o **filtro de média aparada**: 16 leituras do
+ADC, joga fora a maior e a menor e tira a média das 14 que sobram. Depois converte para
+0 a 100 %.
+
+A cada 20 ms a `task_jogo` transforma esse valor em **velocidade**:
+
+```c
+float pedida = jogo_velocidade_joystick(sistema.pot_pct, JOY_ZONA_MORTA,
+                                        GARRA_VELOCIDADE_MIN, GARRA_VELOCIDADE_MAX);
+*eixo = jogo_andar_eixo(*eixo, pedida, dt_s, &vel);
+```
+
+- POT entre **40 e 60 %** (zona morta): velocidade 0, a garra fica parada.
+- Acima de 60 %: anda para frente. Abaixo de 40 %: anda para trás.
+- Logo fora da zona morta ela anda devagar (6 unidades/s, para o ajuste fino). No fim do
+  curso ela anda a 40 unidades/s (atravessa o campo em 2,5 s).
+- `jogo_andar_eixo` faz `posição = posição + velocidade × dt` e **para no fim do trilho**
+  (0 ou 100).
+- O **PWM do J5** é proporcional à velocidade real: com a garra parada, o motor para.
+
+No OLED, o campo 64×64 mostra as pelúcias, a garra com um **círculo do tamanho da
+margem** e uma linha pontilhada no eixo ativo. O painel mostra `>`/`<` (devagar) ou
+`>>`/`<<` (rápido) enquanto ela anda, e a posição quando está parada.
+
+### Passo 8. BT1 na partida: trocar o eixo
+
+BT1 alterna X e Y (LED vermelho = X, LED azul = Y). Como o POT controla a velocidade e
+não a posição, **a garra não pula** quando o eixo troca. O jeito natural de jogar é:
+voltar o POT para o meio, apertar BT1, girar de novo.
+
+> **Por que mudou:** no 1º teste o POT era posição. Um POT só para dois eixos fazia a
+> garra pular ao trocar de eixo. A 1ª correção foi uma trava ("encontre a garra"), que
+> funcionava mas era difícil de explicar. O joystick resolve na raiz e é como funciona uma
+> máquina de verdade.
+
+### Passo 9. Soprar no DHT11: GARRA TURBO
+
+A `task_ambiente` lê o DHT11 a cada 1 s e calcula três sinais (basta um disparar):
+
+1. **Subida rápida:** a umidade subiu 3 pontos ou mais desde a leitura anterior.
+2. **Calor:** a temperatura passou 2 °C acima da média lenta.
+3. **Nível:** a umidade passou o limiar acima da média lenta (8 pontos em sala seca,
+   até 3 quando a umidade se aproxima de 90 %, o limite do DHT11).
+
+A maior fração vira a **força do sopro** (0 a 100 %), que enche o medidor do painel.
+
+- **Histerese:** o sopro **começa** com força 100 % e só **termina** abaixo de 50 %.
+- **Rearme:** a `task_jogo` só aceita um sopro **novo**. Se ao pôr a ficha o sensor
+  ainda estiver "molhado" de um sopro antigo, o painel mostra **"secando"** e o turbo
+  fica desarmado. Quando o sopro termina, ele arma e o medidor aparece.
+
+```c
+if (!sistema.sopro) sistema.sopro_armado = true;     // sensor secou: pode soprar
+else if (sistema.sopro_armado) ativar_turbo();        // sopro novo: TURBO
+```
+
+Com turbo: a margem fica **1,5×** maior (o círculo cresce), a pegada firme **nunca
+escorrega** e a de raspão escorrega só 25 %. Aparece "SOPRO! GARRA TURBO", toca o som do
+turbo e, no fácil/normal, o **LED verde acende**.
+
+> **Por que mudou:** no 2º teste a partida seguinte começava com o medidor cheio e o
+> turbo ligava sozinho. Enquanto o sensor secava, o sinal piscava em volta do limiar e
+> cada piscada parecia um sopro novo. Histerese + rearme resolveram.
+
+### Passo 10. Difícil: o radar no LED verde
+
+- A pelúcia fica **escondida** no OLED (o painel mostra "RADAR:LED").
+- O LED verde pisca mais rápido quanto mais perto, como no original:
+  meio período = `50 + distância × 5,5` ms.
+- O radar mede **só o eixo que você está movendo**. Quando aquele eixo está dentro da
+  margem (5), o LED fica **aceso fixo**. Então: acerte o X até o LED ficar fixo, troque
+  para o Y e repita.
+- A pegada vale se os **dois eixos** estiverem dentro da margem: `max(|dx|, |dy|) ≤ 5`.
+
+### Passo 11. BT2 na partida (ou o tempo acaba): a garra desce
+
+Nos últimos 10 s toca um bipe por segundo e o cronômetro pisca. Com BT2, ou quando o
+tempo acaba, começam as **5 fases**, cada uma com tempo fixo (sem `delay`):
+
+| Fase | Duração | Motor (J5) | Relé (K1) | O que acontece |
+|---|---|---|---|---|
+| DESCENDO | 1,4 s | 70 % | aberto | cabo desce (OLED de lado) |
+| FECHANDO | 0,6 s | 0 % | **fecha** (estala) | decide: firme, raspão ou vazio |
+| SUBINDO | 1,4 s | 70 % | fechado | se o sorteio disse "escorrega", a pelúcia cai na metade |
+| LEVANDO | 1,1 s | 55 % | fechado | vai até a saída (OUT) |
+| SOLTANDO | 0,6 s | 0 % | **abre** | a pelúcia cai na saída |
+
+O sorteio de escorregar é feito no fechamento, mas só aparece na subida: dá suspense.
+
+### Passo 12. Revelação e resultado
+
+- **Revelação (2,5 s):** o campo mostra onde estavam as pelúcias, um "X" onde a garra
+  desceu, a distância, a margem e a pegada.
+- **Prêmio:** confete, pelúcia grande pulando, pontos contando até o total
+  (`100 × nível + 5 × segundos que sobraram`) e "NOVO RECORDE!" se for o caso.
+- **Derrota:** a garra vazia balançando, com "QUASE!" (escorregou) ou "ERROU!".
+- Os recordes são gravados na **NVS** fora do mutex. Depois de 6,5 s, ou com qualquer
+  botão, volta para o standby.
+
+### Passo 13. Proteção térmica da bobina
+
+Não existe sensor na bobina do relé, então a temperatura é **estimada** pela lei de
+Newton do resfriamento (modelo de 1ª ordem), partindo da temperatura ambiente do DHT11:
+
+```
+T_final = T_amb + (6,0 / 0,03) × relé         (para onde a bobina "quer ir")
+T = T_final + (T − T_final) × e^(−0,03 × dt)
+```
+
+Acima de **60 °C** a máquina entra em **RESFRIANDO** e recusa fichas. Só libera abaixo de
+**42 °C** (histerese). O OLED mostra a garra soltando vapor, `~T` (o "~" indica
+estimativa) e quanto falta: `t = ln((T − T_amb) / (42 − T_amb)) / 0,03`. Na prática, umas
+3 partidas seguidas disparam a proteção, e ela esfria em ~30 s.
+
+### Passo 14. Páginas (BT1 segurado 1,5 s no standby)
+
+Recordes (NVS), Sensores (DHT11, base do sopro, bobina, POT, motor, relé) e FreeRTOS
+(tasks, memória livre, tempo ligado, contadores da UART). Voltam sozinhas depois de 20 s.
+
+### Passo 15. DIP em OFF no meio da partida
+
+Motor e relé desligam **na hora**, a `task_atuadores` é suspensa e o OLED volta para a
+máquina apagada. No monitor, a tabela de tasks mostra `task_atuadores SUSPENSA`.
+
+### Passo 16. UART do J4 (opcional)
+
+Com um conversor USB-serial a 115200 8N1: `FICHA`, `NIVEL`, `EIXO`, `GARRA`, `SOPRO`,
+`ZERAR`, `STATUS`. A cada 1 s sai uma linha CSV (tempo, estado, nível, garra, distância,
+turbo, motor, relé, bobina, ambiente, umidade, recorde), pronta para plotar.
+
+---
+
+## Parte 3. Como funciona o RTOS neste projeto
+
+### 3.1 Por que usar RTOS (e não um `while(1)` como no original)
+
+No original do Lucas tudo ficava num `while(1)` com `delay(15)`. Enquanto uma animação
+rodava com `delay()`, **nada mais acontecia**: botão, radar e tempo paravam.
+
+Com o FreeRTOS cada assunto vira uma **task** independente, com sua prioridade e seu
+período. O escalonador troca entre elas: enquanto a garra desce, o LED pisca, o buzzer
+toca, o DHT11 é lido e o OLED anima, tudo ao mesmo tempo. Quando uma task está esperando
+(`vTaskDelayUntil`, fila, semáforo), ela **não gasta CPU**.
+
+### 3.2 As 7 tasks (agrupadas por funcionalidade)
+
+| Task | Grupo | Prio | Período | O que faz |
+|---|---|---|---|---|
+| `task_entradas` | ENTRADAS | 4 | 10 ms | botões e DIP com debounce; POT a cada 50 ms (média aparada) |
+| `task_jogo` | DECISÃO | 3 | 20 ms ou evento | máquina de estados, joystick, sopro, relógio, fases da garra, pontos, NVS |
+| `task_ambiente` | SENSOR | 3 | 1 s | DHT11, bases, força e detecção do sopro |
+| `task_atuadores` | POTÊNCIA | 2 | 20 ms | rampa do motor, relé da garra, modelo térmico |
+| `task_sinalizacao` | FEEDBACK | 2 | 10 ms | 3 LEDs e sequenciador do buzzer |
+| `task_display` | INTERFACE | 1 | ~80 ms ou semáforo | telas do OLED |
+| `task_comunicacao` | COMUNICAÇÃO | 1 | 50 ms | comandos e CSV no J4, estado e tabela no USB |
+
+**Prioridades:** entrada é a mais alta para nenhum clique se perder. O que é só visual
+fica por último: se o OLED atrasar um quadro, o jogo não sente.
+
+**Agrupar por funcionalidade:** em vez de uma task por periférico (o bebedouro tinha 11),
+cada task é um **assunto**. A `task_atuadores` junta motor, relé e proteção térmica
+(potência e segurança). A `task_sinalizacao` junta LEDs e buzzer (feedback). Menos tasks =
+menos pilhas na RAM e menos troca de contexto.
+
+**Tasks do sistema:** a página FreeRTOS mostra o total do chip, normalmente **12**: as 7
+nossas + `IDLE0`, `IDLE1` (uma por núcleo, roda quando ninguém mais está pronto), `ipc0`,
+`ipc1` (um núcleo pede ao outro para executar uma função) e `esp_timer` (callbacks do
+relógio de alta resolução). A task `main` do `app_main` se apaga quando ele termina.
+
+### 3.3 Como uma task é criada: structs (igual ao Exemplo 5 da aula U2.4)
+
+Cada task recebe um struct de parâmetros pelo `pvParameters`:
+
+```c
+static params_entradas_t config_task_entradas = {
+    .periodo_ms   = 10,
+    .debounce_ms  = DEBOUNCE_MS,
+    .longo_ms     = BOTAO_LONGO_MS,
+    .pot_a_cada   = 5,              // POT a cada 50 ms
+    .pot_amostras = AMOSTRAS_ADC,   // 16
+};
+```
+
+E a criação sai de uma **tabela** (`config_tarefa_t`), com função, nome, pilha,
+parâmetros, prioridade e onde guardar o handle:
+
+```c
+static const config_tarefa_t tarefas[] = {
+    { task_entradas, "task_entradas", 3072, &config_task_entradas, 4, &handle_task_entradas },
+    { task_jogo,     "task_jogo",     4096, &config_task_jogo,     3, &handle_task_jogo },
+    ...
+};
+for (size_t i = 0; i < QTD_TAREFAS; i++)
+    xTaskCreate(t->funcao, t->nome, t->pilha_bytes, t->parametros, t->prioridade, t->handle);
+```
+
+Dentro da task, o primeiro passo é converter o ponteiro:
+
+```c
+void task_entradas(void *pvParameters) {
+    params_entradas_t *params = (params_entradas_t *)pvParameters;
+```
+
+No ESP-IDF a pilha do `xTaskCreate` é em **bytes** (no FreeRTOS "puro" é em words).
+
+### 3.4 Configuração dos pinos: structs (igual ao slide)
+
+Em `configurar_perifericos()` (`main/placa.c`) cada grupo de pinos é configurado por um
+`gpio_config_t`, com máscara de bits:
+
+```c
+gpio_config_t btn_conf = {
+    .pin_bit_mask = (1ULL << PINO_BOTAO1) | (1ULL << PINO_BOTAO2) | (1ULL << PINO_CHAVE),
+    .mode         = GPIO_MODE_INPUT,
+    .pull_up_en   = GPIO_PULLUP_ENABLE,     // apertado = 0
+    .pull_down_en = GPIO_PULLDOWN_DISABLE,
+    .intr_type    = GPIO_INTR_DISABLE       // leitura por varredura, não por interrupção
+};
+gpio_config(&btn_conf);
+```
+
+O mesmo padrão vale para o PWM (`ledc_timer_config_t` + `ledc_channel_config_t`, 200 Hz,
+10 bits), o ADC (`adc_oneshot_unit_init_cfg_t` + `adc_oneshot_chan_cfg_t`, atenuação 12 dB)
+e a UART (`uart_config_t`, 115200 8N1). Todos os números de pino ficam num lugar só:
+`components/placa_pinos/include/placa_pinos.h`.
+
+### 3.5 A memória compartilhada e o mutex
+
+Todas as tasks enxergam uma struct global `sistema` (`dados_compartilhados_t`), protegida
+pelo `mutex_sistema`.
+
+**Regra de ouro:** cada campo tem **uma task dona**, a única que escreve nele. Exemplos:
+`pot_pct` é da `task_entradas`; `garra_x`, `turbo` e `sopro_armado` são da `task_jogo`;
+`motor_pct`, `rele_ligado` e `bobina_c` são da `task_atuadores`. Os comentários em
+`maquina.h` dizem quem é dono de quê.
+
+Quem só lê e demora (display e monitor) faz uma **cópia** rápida:
+
+```c
+void copiar_sistema(dados_compartilhados_t *destino) {
+    xSemaphoreTake(mutex_sistema, portMAX_DELAY);
+    *destino = sistema;               // alguns microssegundos
+    xSemaphoreGive(mutex_sistema);
+}
+```
+
+Assim o mutex não fica preso durante os ~25 ms de I2C do OLED.
+
+**Por que mutex e não semáforo binário:** o mutex tem **herança de prioridade**. Se a
+`task_display` (prio 1) estiver com o mutex e a `task_entradas` (prio 4) precisar dele, a
+display sobe temporariamente para prio 4 até soltar, e uma task média não consegue
+"atravessar" no meio (inversão de prioridade).
+
+**Pedido × execução:** a `task_jogo` nunca mexe em pino. Ela escreve
+`motor_pedido_pct` e `garra_fechada`, e a `task_atuadores` decide como aplicar (rampa,
+proteção). Lógica de controle separada do driver de potência.
+
+### 3.6 As filas
+
+| Fila | Conteúdo | De → para |
+|---|---|---|
+| `fila_eventos` (10) | `evento_t {tipo, origem, instante}` | entradas e comunicação → jogo |
+| `fila_sons` (6) | `som_t` | qualquer uma → sinalização |
+| `fila_dht` (1) | `leitura_dht_t` (temperatura, umidade, bases, força, sopro) | ambiente → jogo |
+
+- **Eventos:** um clique vira uma mensagem. A `task_jogo` dorme em `xQueueReceive` por até
+  20 ms. Se chegar um evento ela acorda na hora; se não, faz o passo de tempo mesmo assim.
+- **Sons:** `tocar_som()` usa `xQueueSend(..., 0)`: não espera. Se a fila estiver cheia,
+  o som é descartado e ninguém trava.
+- **DHT11:** fila de tamanho 1 escrita com `xQueueOverwrite`. Só interessa a leitura
+  **mais nova**, então a anterior é substituída. É o padrão "fila com struct" do
+  Exemplo 8 da aula.
+
+### 3.7 O semáforo binário
+
+`semaforo_tela` avisa a `task_display` que algo mudou. Ela espera assim:
+
+```c
+xSemaphoreTake(semaforo_tela, pdMS_TO_TICKS(params->quadro_ms));   // até 80 ms
+```
+
+Se a `task_jogo` der `xSemaphoreGive` (um botão, uma troca de estado), a tela redesenha
+**na hora**. Se não, redesenha depois de 80 ms para as animações continuarem.
+
+### 3.8 A notificação de task (task notification)
+
+A `task_jogo` começa com `ulTaskNotifyTake(pdTRUE, portMAX_DELAY)` e fica parada até o
+`app_main` dar `xTaskNotifyGive(handle_task_jogo)` depois de criar **todas** as tasks. É o
+mecanismo mais leve do FreeRTOS para "acordar uma task específica" (não precisa criar um
+objeto, usa um contador dentro da própria task).
+
+### 3.9 Suspensão pelos handles (rotina de desligamento)
+
+Com a DIP em OFF, `rotina_desligamento_sistema()`:
+
+```c
+xSemaphoreTake(mutex_sistema, portMAX_DELAY);
+sistema.estado = ESTADO_DESLIGADO;
+...
+vTaskSuspend(handle_task_atuadores);   // potência parada
+motor_definir_pct(0);
+rele_definir(false);
+apagar_todos_leds();
+xSemaphoreGive(mutex_sistema);
+```
+
+- Ela segura o mutex durante a suspensão, então a `task_atuadores` não pode ser suspensa
+  no meio de uma escrita na struct (ela não estaria com o mutex).
+- Só a task de **potência** é suspensa. Entradas (precisa ver a DIP voltar), jogo,
+  ambiente, sinalização (toca o som de desligar), display e comunicação continuam.
+- Com a DIP em ON, `vTaskResume` retoma. A `task_atuadores` relê o estado físico da struct
+  e o modelo térmico usa a fórmula exata, que funciona com qualquer `dt`, mesmo depois de
+  ficar suspensa.
+
+### 3.10 `vTaskDelay` × `vTaskDelayUntil`
+
+- `vTaskDelay(10)` espera 10 ms **a partir de agora**: se o trabalho levou 3 ms, o período
+  real vira 13 ms.
+- `vTaskDelayUntil(&ultimo, 10)` acorda **a cada 10 ms exatos**, descontando o tempo do
+  trabalho. Todas as tasks periódicas usam ele, pela função `esperar_proximo_periodo()`.
+- Depois de uma suspensão o `ultimo` fica velho e a task rodaria várias vezes seguidas
+  para "alcançar". Por isso `esperar_proximo_periodo()` reinicia o marco se ficou mais de
+  2 períodos atrasado.
+
+### 3.11 O caminho completo de um clique no BT2 (descer a garra)
+
+1. Dedo aperta BT2: o GPIO18 vai a 0 (pull-up, botão para o GND).
+2. `task_entradas` (10 ms) vê a mudança; depois de 40 ms estável (debounce) e soltou
+   antes de 1,5 s: `enviar_evento(EVT_BT2_CLIQUE)` na `fila_eventos`.
+3. `task_jogo` acorda no `xQueueReceive`, pega o mutex e, no estado JOGANDO, chama
+   `descer_garra()`: estado GARRA, fase DESCENDO, `tocar_som(SOM_GARRA)`.
+4. `tocar_som` põe `SOM_GARRA` na `fila_sons`; a `task_sinalizacao` toca o ritmo de bipes
+   sem bloquear.
+5. A `task_jogo` dá `xSemaphoreGive(semaforo_tela)`: a `task_display` acorda e desenha a
+   garra de lado.
+6. No passo de tempo a fase pede `motor_pedido_pct = 70`; a `task_atuadores` sobe o PWM do
+   J5 em rampa (10 % a cada 20 ms).
+7. Na fase FECHANDO a `task_jogo` faz `garra_fechada = true`; a `task_atuadores` liga o
+   relé K1 (estala) e o modelo térmico começa a aquecer.
+8. A `task_sinalizacao` acende os 3 LEDs no fechamento e faz a "corrida" de cores no
+   resto.
+
+### 3.12 O caminho de um sopro
+
+1. Sopro quente e úmido no DHT11.
+2. `task_ambiente` (1 s) lê, calcula os três sinais e a força; força ≥ 100 % → `sopro = true`.
+3. Manda a `leitura_dht_t` inteira com `xQueueOverwrite(fila_dht, ...)`.
+4. `task_jogo` pega a leitura (`xQueueReceive(fila_dht, ..., 0)`, sem esperar), copia para
+   a struct e, se `sopro_armado`, chama `ativar_turbo()`.
+5. Turbo: aviso no OLED, `SOM_TURBO`, círculo maior, LED verde aceso (fácil/normal).
+
+### 3.13 Dois núcleos
+
+O ESP32 tem 2 núcleos. O `xTaskCreate` cria a task **sem afinidade**: o escalonador pode
+rodá-la em qualquer núcleo. Por isso a proteção da struct é por **mutex** (funciona entre
+núcleos) e não por "desligar interrupções". O único trecho com seção crítica é o bit-bang
+do DHT11 (~5 ms), que precisa de tempo exato de microssegundos.
+
+---
+
+## Parte 4. Perguntas que o professor pode fazer
+
+### Sobre o RTOS
+
+**1. Por que vocês usaram FreeRTOS?**
+Para fazer várias coisas ao mesmo tempo sem uma travar a outra. No original, um `delay()`
+na animação parava o radar e os botões. Aqui cada assunto é uma task com prioridade e
+período próprios.
+
+**2. Por que 7 tasks e não uma por periférico?**
+Agrupamos por funcionalidade: entradas, decisão, sensor, potência, feedback, interface e
+comunicação. Cada task é um assunto coerente, gasta menos RAM (menos pilhas) e menos troca
+de contexto, e fica mais fácil de explicar.
+
+**3. Por que a `task_entradas` tem a maior prioridade?**
+Ela roda a cada 10 ms e é rápida. Se uma task pesada (como o OLED) estivesse na frente,
+um clique curto poderia se perder.
+
+**4. Por que o display tem prioridade 1?**
+É só visual. Se um quadro atrasar, ninguém percebe, e ele não atrapalha o jogo.
+
+**5. O monitor mostra 12 tasks. Vocês não tinham 7?**
+São 7 nossas e 5 do ESP-IDF: `IDLE0` e `IDLE1` (uma por núcleo), `ipc0` e `ipc1`
+(comunicação entre núcleos) e `esp_timer` (callbacks do relógio de alta resolução).
+
+**6. Para que serve a task IDLE?**
+Roda quando nenhuma outra está pronta. Também libera a memória de tasks apagadas e
+alimenta o watchdog de tarefas.
+
+**7. O que é o mutex e por que não usar uma variável global direto?**
+Duas tasks escrevendo e lendo a mesma struct ao mesmo tempo podem ver dados pela metade.
+O mutex garante que só uma mexe por vez. E cada campo tem uma task dona.
+
+**8. Qual a diferença entre mutex e semáforo binário?**
+O mutex tem dono e **herança de prioridade** (evita inversão de prioridade); é para
+proteger recurso. O semáforo binário é para **sinalizar** um evento (usamos para avisar o
+display).
+
+**9. O que é inversão de prioridade?**
+Uma task baixa segura o recurso, uma alta espera, e uma média roda no meio, atrasando a
+alta. Com a herança de prioridade do mutex, a baixa sobe até soltar.
+
+**10. Por que o display copia a struct em vez de segurar o mutex?**
+Desenhar e mandar pelo I2C leva ~25 ms. Copiando, o mutex fica preso só alguns
+microssegundos e as outras tasks não esperam.
+
+**11. Para que servem as filas?**
+Para mandar mensagens entre tasks sem variáveis soltas: eventos dos botões e da UART,
+pedidos de som e leituras do DHT11.
+
+**12. Por que a fila do DHT11 tem tamanho 1?**
+Só interessa a leitura mais nova. Com `xQueueOverwrite` a antiga é substituída e o jogo
+nunca usa uma leitura velha.
+
+**13. O que acontece se a fila de sons encher?**
+O som é descartado (`xQueueSend` com timeout 0). Perder um bipe é melhor do que travar
+a task que pediu.
+
+**14. Para que serve a task notification?**
+Para a `task_jogo` só começar depois que todas as tasks existirem. É o mecanismo mais leve
+do FreeRTOS para acordar uma task específica.
+
+**15. Por que a `task_jogo` precisa esperar as outras?**
+Se a DIP estiver em OFF no boot, ela suspende a `task_atuadores` pelo handle. Se o handle
+ainda não existisse, a suspensão falharia.
+
+**16. O que acontece quando a DIP vai para OFF?**
+A `task_jogo` chama a rotina de desligamento: zera motor e relé, apaga LEDs e suspende a
+`task_atuadores` pelo handle, tudo com o mutex pego.
+
+**17. Por que só a `task_atuadores` é suspensa?**
+É a única de potência. As outras precisam continuar: a de entradas para ver a DIP voltar,
+o display para mostrar a máquina apagada, a sinalização para tocar o som de desligar.
+
+**18. Qual a diferença entre `vTaskDelay` e `vTaskDelayUntil`?**
+O `vTaskDelay` espera a partir de agora (o período "escorrega"). O `vTaskDelayUntil`
+mantém o período exato, descontando o tempo do trabalho.
+
+**19. Como as tasks recebem configurações?**
+Por um struct de parâmetros no `pvParameters`, como no Exemplo 5 da aula. A criação sai
+de uma tabela `config_tarefa_t` e os handles ficam guardados.
+
+**20. Como a `task_jogo` faz a garra descer sem `delay`?**
+Cada fase tem uma duração. A cada 20 ms ela compara o tempo desde o começo da fase com a
+duração e passa para a próxima. A task nunca fica bloqueada.
+
+**21. E os dois núcleos?**
+As tasks são criadas sem afinidade e podem rodar em qualquer núcleo. Por isso protegemos
+com mutex, que funciona entre núcleos.
+
+### Sobre o hardware e os periféricos
+
+**22. Como o potenciômetro é lido? Tem filtro?**
+ADC1 canal 6 (GPIO34), 12 bits, atenuação de 12 dB. A cada 50 ms lemos 16 vezes,
+descartamos a maior e a menor e fazemos a média das 14 (média aparada). O ADC do ESP32 é
+ruidoso e às vezes dá um pico; descartando os extremos o pico some e a média suaviza o
+resto.
+
+**23. Por que o POT é joystick e não posição?**
+Um POT só controla dois eixos. Como posição, ao trocar de eixo ele estava no valor do eixo
+anterior e a garra pulava. Como velocidade, o meio é "parado", e trocar de eixo não muda
+nada. É como o joystick de uma máquina de verdade.
+
+**24. Por que tem zona morta no meio?**
+O POT nunca para exatamente em 50 %, e o ADC oscila. Sem zona morta a garra ficaria
+andando devagar sozinha.
+
+**25. Como funcionam os botões?**
+Pull-up de 10 k na placa (e o interno também), apertado = 0. Varredura a cada 10 ms com
+40 ms de debounce, separando clique de pressão longa (1,5 s).
+
+**26. Por que não usaram interrupção nos botões, como o original?**
+A interrupção na borda não separa clique de pressão longa e sofre com o bounce. A
+varredura de 10 ms é simples, não perde clique e já filtra o bounce.
+
+**27. Como o PWM é configurado?**
+LEDC, 200 Hz, 10 bits (0 a 1023), no GPIO32. Passa pelo PC817 (isolação) e pelo MOSFET do
+J5. O duty muda em rampa de 10 % a cada 20 ms (partida suave).
+
+**28. Para que a rampa?**
+Um motor partindo de 0 a 100 % de uma vez puxa pico de corrente e dá tranco. A rampa
+leva 200 ms de 0 a 100 %.
+
+**29. O J5 não tem nada ligado. Então o PWM não serve?**
+O sinal sai de verdade, mas sem carga não move nada. Na banca dá para ligar um motorzinho,
+ventoinha ou LED com resistor no J5 (com a fonte). O valor também aparece na página
+Sensores e no CSV.
+
+**30. O relé é o quê no jogo?**
+A garra: um eletroímã ou solenoide que fecha quando o relé liga. Ele estala no fechamento
+e no soltar.
+
+**31. Como vocês sabem a temperatura da bobina sem sensor?**
+É estimada por um modelo de 1ª ordem (lei de Newton do resfriamento), partindo da
+temperatura ambiente do DHT11. Por isso o OLED mostra "~". É uma estimativa conservadora.
+
+**32. Por que histerese na proteção térmica (60 °C / 42 °C)?**
+Sem ela, a máquina ficaria liberando e bloqueando a cada fração de grau em volta do
+limite.
+
+**33. Como o sopro é detectado?**
+O ar do pulmão é quente e úmido. Três sinais: a umidade subir rápido (3 pontos em 1 s),
+a temperatura subir 2 °C acima da média lenta, ou a umidade passar um limiar acima da
+média lenta. Basta um.
+
+**34. Por que três sinais e não só a umidade?**
+No teste a sala estava com 90 a 95 % de umidade. O DHT11 só mede até 90 %, então "base +
+8" nunca aconteceria. A subida rápida e o calor funcionam mesmo com a umidade alta.
+
+**35. Por que o turbo ligava sozinho no jogo seguinte, e como resolveram?**
+Depois de um sopro o sensor demora para secar; o sinal ficava em volta do limiar e cada
+oscilação parecia um sopro novo. Resolvemos com **histerese** (o sopro só termina abaixo de
+50 %) e **rearme** (o sensor precisa secar dentro da partida antes de um sopro valer). O
+painel mostra "secando" enquanto isso.
+
+**36. O que é a "base" do sopro?**
+Uma média móvel exponencial: `base = base + 0,10 × (leitura − base)`. Ela acompanha o
+clima devagar. Durante o sopro fica congelada; se o "sopro" durar mais de 40 s, era o
+clima que mudou e ela é recalibrada.
+
+**37. Como o DHT11 é lido?**
+Por bit-bang no GPIO25, com uma seção crítica de ~5 ms para medir os pulsos em
+microssegundos. A evolução seria usar o periférico RMT, que mede os pulsos por hardware.
+
+**38. O que é a NVS?**
+Uma área da flash do ESP32 para guardar dados que sobrevivem ao desligamento. Gravamos um
+struct (partidas, prêmios, recorde) como blob no namespace `pelucia`, fora do mutex
+porque gravar na flash leva alguns milissegundos.
+
+**39. O que vai pela UART do J4?**
+Comandos de texto (`FICHA`, `NIVEL`, `EIXO`, `GARRA`, `SOPRO`, `ZERAR`, `STATUS`) e uma
+linha CSV por segundo, a 115200 8N1.
+
+**40. Por que o relé e o buzzer não funcionam só com USB?**
+A bobina do relé é de 12 V e o buzzer está no 5 V, e os dois vêm dos reguladores
+alimentados pela fonte do J1. O ESP32 vem só do USB (o 5 V da DevKit não está ligado na
+placa). Então é USB e fonte juntos.
+
+### Sobre o projeto
+
+**41. O que vocês mudaram em relação ao projeto do Lucas?**
+RTOS com 7 tasks, pinos da placa do Gabriel, botões ativos em 0 com debounce, buzzer
+ativo, POT como joystick, fases da garra sem `delay`, e o uso de OLED, DHT11, relé, PWM,
+DIP, UART e NVS. E o projeto passou a compilar (o `SRCS` estava vazio).
+
+**42. Por que o radar só no difícil?**
+No fácil e no normal as pelúcias aparecem no OLED, então o radar não teria sentido; lá o
+LED verde mostra o turbo. No difícil a pelúcia some e o radar é a única pista, como no
+original.
+
+**43. Por que o radar mede só um eixo no difícil?**
+Você move um eixo de cada vez. Se o radar medisse a distância 2D, o LED nunca ficaria
+fixo enquanto o outro eixo estivesse longe. Medindo o eixo ativo, você acerta o X até o
+LED ficar fixo, troca para o Y e repete.
+
+**44. Como a pegada é decidida?**
+No fechamento: distância ≤ margem = firme; até 2× a margem = raspão; mais longe = vazio.
+Depois um sorteio decide se escorrega (chance pelo nível), mostrado na subida.
+
+**45. Onde estão as regras do jogo?**
+Em `main/jogo.c`, funções puras sem RTOS e sem hardware (recebem números, devolvem números).
+Dá para testar no PC e explicar cada regra sozinha.
+
+**46. Onde mudar um número do jogo (tempo, margem, velocidade)?**
+Tudo em `main/config_pelucia.h`.
+
+**47. Quais as limitações?**
+Garra física simulada no OLED, temperatura da bobina estimada, DHT11 lento (1 leitura por
+segundo) e saturando acima de 90 %, e relé, buzzer e J5 dependem da fonte.
+
+---
+
+## Parte 5. Mapa dos arquivos (onde procurar cada coisa)
+
+| Quero ver... | Arquivo |
+|---|---|
+| criação das tasks, prioridades, parâmetros | `main/main.c` |
+| structs de parâmetros, handles, `esperar_proximo_periodo` | `main/tarefas.h` |
+| configuração dos pinos por struct | `main/placa.c` |
+| números dos pinos | `components/placa_pinos/include/placa_pinos.h` |
+| struct compartilhada, mutex, filas, desligamento | `main/maquina.h`, `main/maquina.c` |
+| todos os números do jogo | `main/config_pelucia.h` |
+| regras (joystick, distância, margem, pegada, pontos) | `main/jogo.c` |
+| botões, DIP e filtro do POT | `main/tasks/task_entradas.c` |
+| máquina de estados, sopro armado, fases da garra | `main/tasks/task_jogo.c` |
+| detecção de sopro (DHT11) | `main/tasks/task_ambiente.c` |
+| rampa, relé e modelo térmico | `main/tasks/task_atuadores.c` |
+| LEDs e buzzer | `main/tasks/task_sinalizacao.c` |
+| OLED | `main/tasks/task_display.c`, `main/ui/telas.c`, `main/ui/desenhos.c` |
+| UART e monitor | `main/tasks/task_comunicacao.c` |
+| recordes na NVS | `main/recordes.c` |
+
+---
+
+## Parte 6. Como gravar na placa (terminal do ESP-IDF no VS Code)
+
+```
+cd projeto-bebedouro
+git fetch origin
+git checkout firmware-maquina-pelucia-rtos
+git pull
+idf.py set-target esp32      (só na primeira vez)
+idf.py build flash monitor
+```
+
+Para sair do monitor: `Ctrl + ]`. Se a porta não for encontrada sozinha, use
+`idf.py -p COM5 flash monitor` (troque COM5 pela porta da placa).

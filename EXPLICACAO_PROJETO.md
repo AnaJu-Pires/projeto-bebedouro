@@ -21,7 +21,7 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 | Botões por interrupção na borda de subida | Varredura de 10 ms com debounce, separando clique de pressão longa (os botões da placa têm pull-up e são ativos em 0) |
 | Buzzer passivo tocando notas com PWM | O buzzer da placa é **ativo**, então as músicas viraram ritmos de bipes |
 | `delay()` nas animações travava tudo por segundos | A descida da garra é feita em **fases com tempo**, e o resto continua funcionando |
-| Ao trocar de eixo, a posição "pulava" para onde o POT estava | A garra **anda** até o POT na velocidade do motor |
+| Ao trocar de eixo, a posição "pulava" para onde o POT estava | O POT virou **joystick de velocidade**: trocar de eixo não faz a garra pular |
 | Sem OLED, relé, DHT11, DIP, UART e NVS | Todos usados, com um papel de verdade no jogo |
 | `main/CMakeLists.txt` com `SRCS` vazio (não compilava) | Compila sem avisos no ESP-IDF 5.5.6 |
 
@@ -91,7 +91,7 @@ a pegada firme nunca escorrega e a de raspão escorrega só 25 % das vezes.
 | BT1 (SW1) | 23 | ficha / troca eixo / páginas (pull-up, apertado = 0) |
 | BT2 (SW2) | 18 | dificuldade / desce a garra |
 | Chave DIP (SW3) | 4 | liga/desliga: suspende a task de potência e zera as saídas |
-| POT (RV1) | 34, ADC1_CH6 | posição pedida para a garra (0 a 100) |
+| POT (RV1) | 34, ADC1_CH6 | **joystick**: meio = parada, girar = anda (mais giro = mais rápido) |
 | LED1 / LED2 / LED3 | 26 / 27 / 14 | vermelho / verde / azul (ordem em `config_pelucia.h`) |
 | Buzzer ativo BZ1 | 13 (Q2) | ritmos: ficha, tic-tac, garra, prêmio, recorde, turbo... |
 | Relé K1 | 19 (PC817 + Q3) | **garra**: liga = eletroímã/solenoide fecha a garra |
@@ -155,6 +155,22 @@ task é um **assunto**. Por exemplo, a `task_atuadores` concentra tudo que é po
 segurança (motor + relé + proteção térmica), e a `task_sinalizacao` junta LEDs e buzzer
 porque os dois são feedback para o jogador. Menos tasks significa menos pilhas na RAM e
 menos troca de contexto, e cada uma é mais fácil de explicar.
+
+### Quantas tasks aparecem no total
+
+A página FreeRTOS do OLED e a tabela do monitor mostram `uxTaskGetNumberOfTasks()`, que
+conta **todas** as tasks do chip, não só as nossas. Com o ESP32 de 2 núcleos devem
+aparecer **12**: as **7 da aplicação** e **5 do próprio ESP-IDF**:
+
+| Task do sistema | Para que serve |
+|---|---|
+| `IDLE0` e `IDLE1` | uma por núcleo; roda quando nenhuma outra está pronta e libera a memória de tasks apagadas |
+| `ipc0` e `ipc1` | uma por núcleo; deixa um núcleo pedir para o outro executar uma função (usado por drivers e pelo Wi-Fi/flash) |
+| `esp_timer` | executa os callbacks do `esp_timer` (o relógio de alta resolução que `agora_ms()` usa) |
+
+A task `main`, que roda o `app_main`, apaga a si mesma quando o `app_main` termina, por
+isso ela some depois de alguns instantes. A task de software timers do FreeRTOS (`Tmr Svc`)
+só é criada quando o código usa `xTimerCreate`, o que não é o caso aqui.
 
 ## 6. Comunicação entre as tasks
 

@@ -23,6 +23,7 @@ Aqui ele foi reescrito com **7 tasks do FreeRTOS agrupadas por funcionalidade** 
 
 A explicação completa (tasks, estados, regras, DHT11, proteção térmica, roteiro de
 demonstração) está em [EXPLICACAO_PROJETO.md](EXPLICACAO_PROJETO.md).
+Para estudar e apresentar (passo a passo, RTOS com trechos do código e 47 perguntas com resposta): [GUIA_DE_ESTUDO.md](GUIA_DE_ESTUDO.md).
 As telas do OLED estão em [docs/telas_oled.png](docs/telas_oled.png).
 
 ## Compilar e gravar
