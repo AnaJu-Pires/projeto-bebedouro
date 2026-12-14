@@ -102,15 +102,24 @@ uint32_t jogo_pontos(dificuldade_t dif, int segundos_restantes)
     return (uint32_t)(PONTOS_POR_NIVEL * ((int)dif + 1) + PONTOS_POR_SEGUNDO * segundos_restantes);
 }
 
-float jogo_mover_eixo(float atual, float alvo, float vel_max, float dt_s, float *velocidade)
+float jogo_velocidade_joystick(int pot_pct, int zona_morta, float vel_min, float vel_max)
 {
-    float diferenca = alvo - atual;
-    float passo_max = vel_max * dt_s;
-    float passo;
-    if (fabsf(diferenca) <= passo_max) passo = diferenca;          // chega neste passo
-    else passo = diferenca > 0 ? passo_max : -passo_max;           // anda o máximo
-    if (velocidade) *velocidade = dt_s > 0 ? fabsf(passo) / dt_s : 0;
-    return atual + passo;
+    float desvio = (float)pot_pct - 50.0f;            // -50..+50 em volta do meio
+    float fora   = fabsf(desvio) - (float)zona_morta;  // quanto passou da zona morta
+    if (fora <= 0) return 0;                           // no meio: parada
+    float curso  = 50.0f - (float)zona_morta;          // o que sobra até o fim do POT
+    float v = vel_min + (vel_max - vel_min) * fora / curso;
+    if (v > vel_max) v = vel_max;
+    return desvio > 0 ? v : -v;
+}
+
+float jogo_andar_eixo(float atual, float velocidade, float dt_s, float *velocidade_real)
+{
+    float novo = atual + velocidade * dt_s;
+    if (novo < 0)   novo = 0;                          // fim do trilho
+    if (novo > 100) novo = 100;
+    if (velocidade_real) *velocidade_real = dt_s > 0 ? fabsf(novo - atual) / dt_s : 0;
+    return novo;
 }
 
 uint32_t jogo_radar_meio_periodo_ms(float distancia)

@@ -15,6 +15,7 @@
  *         (até 3) quando a base chega perto de 90 %, o fim da faixa do DHT11.
  *    No teste na placa a umidade estava em 90-95 %: com a regra antiga (só "base + 8")
  *    o sensor precisaria ler 98-103 %, o que ele não mede. Por isso os sinais a) e b).
+ *    Histerese: o sopro começa com força >= 100 % e só termina quando cai abaixo de 50 %.
  *    Durante o sopro as bases ficam congeladas (senão subiriam junto e o sopro sumiria).
  *    Se o "sopro" durar demais, era o ambiente que mudou: as bases são recalibradas.
  *    Também calcula forca_sopro_pct (0..100), o medidor de sopro do OLED.
@@ -83,7 +84,10 @@ void task_ambiente(void *pvParameters)
             float forca    = maior(f_subida, maior(f_calor, f_nivel));
             umidade_anterior = umid;
 
-            bool sopro = forca >= 1.0f;
+            // Histerese: começa com força >= 100 %, só termina abaixo de 50 %.
+            // Sem isso, o sensor "secando" perto do limiar fazia o sopro piscar
+            // liga/desliga e cada piscada parecia um sopro novo.
+            bool sopro = leitura.sopro ? forca >= SOPRO_FIM_FRACAO : forca >= 1.0f;
             leitura.forca_sopro_pct = limitar_pct(forca * 100.0f);
             if (sopro && !leitura.sopro) {
                 printf("[task_ambiente] SOPRO: %d %% UR (base %.1f, limiar %.0f), %d C (base %.1f)\n",

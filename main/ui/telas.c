@@ -5,8 +5,8 @@
  * Estilo "fliperama":
  *   DESLIGADA  a máquina vista de frente com o letreiro e o vidro apagados + power piscando
  *   ABERTURA   uma ficha cai na fenda, a tela pisca e o letreiro acende ("PRESS START")
- *   STANDBY    "modo atração" com 4 cenas de ~3 s: letreiro com lâmpadas correndo,
- *              garra DEMO passeando, HIGH SCORE e "INSIRA FICHA" com a moeda pulando.
+ *   STANDBY    tela FIXA: a mesma máquina, agora ACESA (letreiro piscando, garra
+ *              passeando no vidro) + nível, recorde e "INSIRA FICHA" piscando.
  *              Ao apertar BT2 aparece o menu de nível por 4 s.
  *   RESULTADO  prêmio: confete, pelúcia grande pulando e pontos contando;
  *              derrota: garra vazia balançando no cabo
@@ -158,71 +158,34 @@ static void tela_menu_nivel(const dados_compartilhados_t *s){
     rodape(s, "BT1 ficha  BT2 nivel");
 }
 
-// ---------------- standby: "modo atração" de fliperama (4 cenas de ~3 s) ----------------
-
-static void cena_letreiro(uint32_t quadro){
-    desenho_lampadas(0, 0, OLED_LARGURA, 50, quadro);
-    oled_texto_centralizado(12, "PELUCIA", 2, true);
-    oled_texto_centralizado(32, "a maquina de garra", 1, true);
-}
-
-static void cena_demo(uint32_t quadro){
-    static const struct { int x, y; tipo_pelucia_t t; } monte[] = {
-        { 20, 14, PELUCIA_URSO }, { 52, 36, PELUCIA_COELHO }, { 86, 18, PELUCIA_GATO },
-        { 108, 38, PELUCIA_URSO }, { 36, 40, PELUCIA_GATO },
-    };
-    oled_retangulo(0, 0, OLED_LARGURA, 51, true);
-    for (size_t i = 0; i < sizeof(monte) / sizeof(monte[0]); i++) {
-        desenho_pelucia_mini(monte[i].x, monte[i].y, monte[i].t, true);
-    }
-    float t = (float)quadro;
-    int cx = 64 + (int)(50.0f * sinf(t * 0.07f));        // garra passeando sozinha
-    int cy = 25 + (int)(17.0f * sinf(t * 0.11f));
-    desenho_garra_topo(cx, cy, 6, quadro);
-    texto_invertido(OLED_LARGURA - 26, 2, "DEMO");
-}
-
-static void cena_recorde(const dados_compartilhados_t *s, uint32_t quadro){
-    char txt[40];
-    desenho_trofeu_grande(8, 10);
-    for (int i = 0; i < 4; i++) {                         // brilhos em volta do troféu
-        int fase = ((int)quadro + i * 3) % 12;
-        if (fase < 4) {
-            int x = i % 2 ? 32 : 4, y = i < 2 ? 8 : 34;
-            oled_linha_h(x - fase / 2, y, fase + 1, true);
-            oled_linha_v(x, y - fase / 2, fase + 1, true);
-        }
-    }
-    oled_texto(40, 6, "HIGH SCORE", 1, true);
-    snprintf(txt, sizeof(txt), "%lu", (unsigned long)s->recordes.melhor_pontos);
-    oled_texto(40, 18, txt, 2, true);
-    snprintf(txt, sizeof(txt), "premios %lu/%lu", (unsigned long)s->recordes.premios,
-             (unsigned long)s->recordes.partidas);
-    oled_texto(40, 40, txt, 1, true);
-}
-
-static void cena_ficha(uint32_t quadro){
-    int pulo = (int)(10.0f * fabsf(sinf((float)quadro * 0.25f)));
-    desenho_moeda(20, 36 - pulo, 9);
-    oled_linha_h(6, 47, 28, true);                        // "chão" da moeda
-    if ((quadro / 4) % 2) {
-        oled_texto(44, 8, "INSIRA", 2, true);
-        oled_texto(50, 28, "FICHA", 2, true);
-    }
-}
+// ---------------- standby: a mesma máquina da tela DIP OFF, agora ACESA ----------------
+// Tela fixa (sem trocar de cena): à esquerda a máquina com o letreiro piscando e a garra
+// passeando no vidro; à direita o nível, o recorde e "INSIRA FICHA" piscando.
 
 static void tela_standby(const dados_compartilhados_t *s, uint32_t quadro){
+    char txt[24];
     if (agora_ms() < s->menu_ate_ms) {
         tela_menu_nivel(s);
         return;
     }
-    switch ((quadro / 38) % 4) {
-    case 0:  cena_letreiro(quadro); break;
-    case 1:  cena_demo(quadro); break;
-    case 2:  cena_recorde(s, quadro); break;
-    default: cena_ficha(quadro); break;
+    desenho_maquina_frente(6, 5, true, quadro);
+
+    const int x = 60;
+    oled_texto(x, 2, "NIVEL", 1, true);
+    texto_invertido(x, 11, jogo_nome_dificuldade(s->dificuldade));
+    icone_trofeu(x, 24);
+    snprintf(txt, sizeof(txt), "%lu", (unsigned long)s->recordes.melhor_pontos);
+    oled_texto(x + 10, 24, txt, 1, true);
+    oled_linha_h(x, 35, OLED_LARGURA - x, true);
+    if ((quadro / 6) % 2) {                                // alterna a chamada e a ajuda
+        oled_texto(x, 40, "INSIRA", 1, true);
+        oled_texto(x, 50, "FICHA!", 1, true);
+        desenho_moeda(x + 50, 49, 5);
+    } else {
+        oled_texto(x, 40, "BT1 ficha", 1, true);
+        oled_texto(x, 50, "BT2 nivel", 1, true);
     }
-    rodape(s, (quadro / 10) % 2 ? "BT1 ficha  BT2 nivel" : jogo_nome_dificuldade(s->dificuldade));
+    if (tem_aviso(s)) faixa_aviso(s);
 }
 
 // ---------------- jogando (vista de cima) ----------------
@@ -276,9 +239,11 @@ static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
 
     // Eixo que o POT move agora (BT1 troca)
     texto_invertido(PAINEL_X + 1, 26, s->eixo_y ? "EIXO Y" : "EIXO X");
-    if (s->eixo_travado) {
-        // Eixo travado: seta piscando mostra para que lado girar o POT até "encontrar" a garra
-        if ((quadro / 3) % 2) oled_texto(OLED_LARGURA - 12, 26, s->trava_dir > 0 ? ">>" : "<<", 1, true);
+    if (s->garra_dir != 0) {
+        // Joystick fora do meio: seta no sentido do movimento (dupla = rápido)
+        bool rapido = s->garra_vel > (GARRA_VELOCIDADE_MIN + GARRA_VELOCIDADE_MAX) / 2;
+        const char *seta = s->garra_dir > 0 ? (rapido ? ">>" : ">") : (rapido ? "<<" : "<");
+        oled_texto(OLED_LARGURA - oled_texto_largura(seta, 1), 26, seta, 1, true);
     } else {
         snprintf(txt, sizeof(txt), "%d", (int)(s->eixo_y ? s->garra_y : s->garra_x));
         oled_texto(OLED_LARGURA - oled_texto_largura(txt, 1), 26, txt, 1, true);
@@ -297,6 +262,10 @@ static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
     if (s->turbo) {
         icone_raio(PAINEL_X, 48);
         texto_invertido(PAINEL_X + 9, 48, "TURBO!");
+    } else if (!s->sopro_armado) {
+        // O sensor ainda está "molhado" de um sopro anterior: espera secar
+        icone_vento(PAINEL_X, 48);
+        if ((quadro / 4) % 2) oled_texto(PAINEL_X + 10, 48, "secando", 1, true);
     } else {
         // Medidor de sopro: enche conforme a umidade/temperatura sobe (cheio = turbo)
         icone_vento(PAINEL_X, 48);

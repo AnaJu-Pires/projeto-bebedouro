@@ -31,9 +31,15 @@
 #define TEMPO_TIC_FINAL_S         10     // últimos 10 s: um bipe por segundo
 
 // ---------------- motor do carrinho (PWM no J5) ----------------
-// A garra não pula para onde o POT está: ela anda até lá na velocidade do motor.
+// O POT funciona como o JOYSTICK de uma máquina de verdade (modo VELOCIDADE):
+//   POT no meio (50 % +- JOY_ZONA_MORTA)  -> garra parada
+//   girou para cima de 60 %               -> anda para frente (+), mais giro = mais rápido
+//   girou para baixo de 40 %              -> anda para trás (-)
+// Assim, trocar de eixo não faz a garra pular e não há posição para "encontrar".
 // O PWM do J5 é proporcional à velocidade em que o carrinho está andando.
-#define GARRA_VELOCIDADE_MAX      55.0f  // unidades do campo por segundo
+#define JOY_ZONA_MORTA            10     // +-10 % em volta do meio = parada
+#define GARRA_VELOCIDADE_MIN      6.0f   // logo fora da zona morta (ajuste fino)
+#define GARRA_VELOCIDADE_MAX      40.0f  // POT no fim do curso (unidades do campo por s)
 #define MOTOR_PCT_MIN_ANDANDO     35     // abaixo disso um motor DC real nem sai do lugar
 #define MOTOR_PCT_GUINCHO         70     // descendo / subindo a garra
 #define MOTOR_PCT_LEVANDO         55     // levando até a saída de prêmios
@@ -47,12 +53,6 @@
 #define FASE_SOLTANDO_MS          600    // relé desliga aqui
 #define REVELACAO_MS              2500   // depois da garra: mostra onde as pelúcias estavam
 #define RESULTADO_MS              6500   // revelação + resultado, antes de voltar ao standby
-
-// ---------------- trava do eixo ----------------
-// Ao trocar de eixo (BT1) o POT ainda está na posição do eixo anterior. Para a garra
-// não andar sozinha, o novo eixo fica TRAVADO até o POT chegar perto da posição atual
-// dele ("encontrar a garra"); daí em diante segue o POT normalmente.
-#define CAPTURA_EIXO              3      // unidades de distância para destravar
 
 // ---------------- dificuldade ----------------
 // margem   = distância máxima (unidades) entre a garra e a pelúcia para pegar FIRME
@@ -93,6 +93,7 @@
 #define SOPRO_SUBIDA_UR           3      // subida entre duas leituras seguidas (1 s)
 #define SOPRO_SUBIDA_C            2      // °C acima da média lenta da temperatura
 #define DHT_UR_MAX                90     // fim da faixa de medida do DHT11 (datasheet)
+#define SOPRO_FIM_FRACAO          0.5f   // histerese: o sopro só termina abaixo de 50 %
 #define SOPRO_BASE_ALFA           0.10f  // média móvel exponencial da base (sem sopro)
 #define SOPRO_RECALIBRA_S         40     // sopro "eterno" (ambiente mudou): base = leitura
 #define TURBO_MARGEM_X10          15     // margem x1,5

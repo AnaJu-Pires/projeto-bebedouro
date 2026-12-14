@@ -27,18 +27,26 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 
 ## 2. Como se joga
 
-1. **Chave DIP em ON** liga a máquina. O OLED entra no "modo atração" de fliperama.
+1. **Chave DIP em ON** liga a máquina. O OLED mostra a máquina **acesa** esperando a ficha.
 2. **BT2** troca a dificuldade. O LED da cor acende: verde = FÁCIL, azul = NORMAL,
    vermelho = DIFÍCIL.
 3. **BT1** é a ficha e começa a partida (30 s; 45 s no difícil). As pelúcias são
    sorteadas no campo. No fácil e no normal elas aparecem no OLED; no **difícil há uma
    pelúcia escondida** (a "pelúcia secreta" do original).
-4. O **POT** move a garra. O carrinho anda até a posição do POT na velocidade do motor.
-   **BT1** troca o eixo (LED vermelho = X, LED azul = Y).
-   **Trava do eixo:** ao trocar de eixo, o POT ainda está na posição do eixo anterior.
-   Para a garra não andar sozinha, o novo eixo fica **parado** até você girar o POT e
-   "encontrar" a garra (chegar a 3 unidades da posição dela). O OLED mostra `>>` ou
-   `<<` piscando, indicando para que lado girar. Depois disso ela segue o POT.
+4. O **POT é o joystick** da máquina (controla a **velocidade**, não a posição):
+   - POT no **meio** (40 a 60 %) = garra **parada**;
+   - girou para **cima de 60 %** = a garra anda para frente; para **baixo de 40 %** = anda
+     para trás. Quanto mais girar, mais rápido (de 6 até 40 unidades por segundo);
+   - no fim do trilho (0 ou 100) ela para sozinha.
+   **BT1** troca o eixo (LED vermelho = X, LED azul = Y). Como o POT não guarda posição,
+   trocar de eixo **não faz a garra pular** e não há nada para "encontrar": volte o POT
+   para o meio, troque o eixo e gire de novo. O OLED mostra `>`/`<` (devagar) ou `>>`/`<<`
+   (rápido) enquanto ela anda, e a posição quando ela está parada.
+   O PWM do J5 é proporcional a essa velocidade: o motor do carrinho gira junto.
+
+   **Filtro do POT:** o ADC do ESP32 tem ruído e às vezes dá um pico. A cada 50 ms a
+   `task_entradas` lê o ADC **16 vezes**, descarta a **maior e a menor** leitura e tira a
+   **média das 14** que sobram (média aparada). O pico some e o ruído normal é suavizado.
 5. O **LED verde** muda de papel conforme o nível:
    - **Difícil:** é o **radar**, como no original, e a única pista. Ele mede **só o eixo
      que você está movendo**: pisca mais rápido quanto mais perto e fica aceso fixo
@@ -184,10 +192,10 @@ o driver de potência ficam separados.
 A `task_jogo` espera um evento na fila por até 20 ms. Chegando ou não, ela faz um
 "passo de tempo":
 
-- **JOGANDO:** move a garra (`jogo_mover_eixo`), ou espera o POT "encontrar" a garra
-  se o eixo estiver travado. Calcula a pelúcia mais próxima e a distância (linha reta no
+- **JOGANDO:** transforma o POT em velocidade (`jogo_velocidade_joystick`) e anda o eixo
+  escolhido (`jogo_andar_eixo`, que para no fim do trilho). Calcula a pelúcia mais próxima e a distância (linha reta no
   fácil/normal, pior eixo no difícil) e a distância do radar (no difícil, só o eixo
-  ativo). Procura o início de um sopro, conta o relógio (bipe por segundo
+  ativo). Vê se chegou um sopro novo, conta o relógio (bipe por segundo
   nos últimos 10 s) e desce a garra sozinha quando o tempo acaba.
 - **GARRA:** 5 fases, cada uma com duração fixa (sem `delay`):
 
@@ -221,15 +229,25 @@ muitos sopros a água condensa no sensor e ele fica "preso" lá em cima por algu
    limiar é 8 pontos em sala seca e diminui até 3 quando a base chega perto de 90 %.
 
 As médias lentas são médias móveis exponenciais: `base = base + 0,10 × (leitura − base)`.
-Durante o sopro elas ficam congeladas, senão subiriam junto e o sopro "sumiria". Se o
+Durante o sopro elas ficam congeladas, senão subiriam junto e o sopro "sumiria".
+
+**Histerese:** o sopro **começa** quando a força chega a 100 % e só **termina** quando
+cai abaixo de 50 %. Sem isso, enquanto o sensor "seca" ele fica perto do limiar e o sinal
+pisca liga/desliga, e cada piscada parecia um sopro novo. Se o
 "sopro" durar mais de 40 s, era o ambiente que mudou, e as bases são recalibradas.
 
 Cada sinal vira uma fração (1,0 = dispara). A maior delas é o **medidor de sopro**
 (`forca_sopro_pct`), a barrinha ao lado do ícone de vento no painel da partida. Ela vai
 para a `fila_dht` junto com a leitura, num struct só.
 
-A `task_jogo` só ativa o turbo na **borda de subida** do sopro, durante a partida e uma
-vez por partida. Quem soprou antes de pôr a ficha não ganha turbo.
+**Rearme (só vale sopro NOVO):** no 2º teste, depois de ganhar com turbo, a partida
+seguinte já começava com o medidor cheio e o turbo ligava sozinho, porque o sensor ainda
+estava "molhado" do sopro anterior. Agora a `task_jogo` guarda `sopro_armado`:
+- ao pôr a ficha, se o sensor ainda indica sopro, o turbo começa **desarmado** e o painel
+  mostra "secando" no lugar do medidor;
+- quando o sopro termina (força abaixo de 50 %), ele **arma** e o medidor aparece;
+- só então um sopro liga o turbo, uma vez por partida.
+Quem soprou antes de pôr a ficha não ganha turbo.
 
 **Dica:** sopre de perto e com força por 1 a 2 s. Se o sensor ficar molhado (umidade
 "travada" em 90 % ou mais), espere ele secar, ou use o comando `SOPRO` pela UART do J4.
@@ -263,17 +281,19 @@ Imagem com todas as telas: [docs/telas_oled.png](docs/telas_oled.png). O estilo 
   apagados, "DIP OFF", o símbolo de power piscando devagar, e a temperatura e a umidade.
 - **Abertura:** uma ficha cai na fenda, a tela pisca e o letreiro acende com lâmpadas
   correndo e "PRESS START".
-- **Standby (modo atração):** 4 cenas de ~3 s em sequência: o letreiro com lâmpadas
-  correndo, uma garra **DEMO** passeando sozinha sobre as pelúcias, **HIGH SCORE** com
-  troféu e brilhos, e "INSIRA FICHA" com a moeda pulando. O rodapé alterna a dica dos
-  botões com o nível atual.
+- **Standby (máquina acesa):** uma tela **fixa**, sem trocar de cena. À esquerda, a mesma
+  máquina da tela DIP OFF, agora **acesa**: lâmpadas correndo em cima do letreiro e a
+  garra passeando no trilho, subindo e descendo o cabo. À direita, o nível, o recorde
+  com o troféu e "INSIRA FICHA!" piscando (alterna com a dica "BT1 ficha / BT2 nivel").
+  A ideia: DIP OFF = máquina apagada; DIP ON = a mesma máquina acesa esperando.
 - **Menu de nível:** aparece por 4 s quando você aperta BT2. Mostra os 3 níveis em caixas
   (a escolhida fica acesa), quantas pelúcias, o tempo e o papel do LED verde.
 - **Jogando (vista de cima):** campo 64×64 com as pelúcias (urso, coelho, gato), a mira
   da garra e um **círculo do tamanho da margem**. No **difícil** a pelúcia fica escondida
   e a pista é o LED verde. Uma linha pontilhada mostra o eixo que o POT move. À direita
-  ficam o cronômetro, a letra do nível, o eixo (ou `>>`/`<<` se estiver travado), a
-  margem (ou "RADAR:LED" no difícil) e o **medidor de sopro** (ou "TURBO!").
+  ficam o cronômetro, a letra do nível, o eixo com a posição (ou a seta `>`/`>>` do
+  sentido enquanto anda), a margem (ou "RADAR:LED" no difícil) e o **medidor de sopro**
+  ("secando" até o sensor secar, "TURBO!" quando ativo).
 - **Garra (vista de lado):** trilho, carrinho, cabo, garra abrindo e fechando, monte de
   pelúcias, saída OUT, pelúcia presa, escorregando ou caindo na saída.
 - **Revelação:** o mesmo campo mostrando as pelúcias, um "X" onde a garra desceu, a
@@ -318,11 +338,11 @@ Desligando e ligando a placa, o recorde continua lá.
 ## 13. Roteiro de demonstração (banca)
 
 Antes de tudo, ligue **USB e fonte** (sem a fonte não há relé, buzzer nem J5).
-1. Ligue com a DIP em OFF: o fliperama apagado. Passe a DIP para ON: som de ligar e o
-   modo atração.
+1. Ligue com a DIP em OFF: o fliperama apagado. Passe a DIP para ON: som de ligar e a
+   máquina acende.
 2. BT2 algumas vezes: o LED troca de cor e aparece o menu de nível.
-3. BT1 (ficha) no NORMAL: mostre o campo com as pelúcias, mova o POT, troque o eixo com
-   BT1 e mostre a trava (`>>`) até o POT encontrar a garra.
+3. BT1 (ficha) no NORMAL: mostre o campo com as pelúcias, use o POT como joystick (meio =
+   parado, mais giro = mais rápido) e troque o eixo com BT1: a garra não pula.
 4. **Sopre no DHT11:** o medidor enche, aparece "SOPRO! GARRA TURBO", o círculo cresce e
    o LED verde acende.
 5. BT2: garra desce, relé estala ao fechar, motor gira, pelúcia escorrega ou sai no OUT.

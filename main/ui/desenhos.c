@@ -277,13 +277,26 @@ void desenho_maquina_frente(int x, int y, bool acesa, uint32_t quadro){
         for (int yy = y + 2; yy < y + 9; yy++)
             for (int xx = x + 1; xx < x + 44; xx++)
                 if ((xx + yy) % 2) oled_pixel(xx, yy, false);
+    } else {                                              // acesa: lâmpadas correndo no letreiro
+        for (int i = 0; i < 12; i++) {
+            if ((i + (int)quadro) % 3 == 0) {
+                oled_pixel(x - 1 + i * 4, y - 2, true);
+                oled_pixel(x - 1 + i * 4, y - 3, true);
+            }
+        }
     }
     // corpo e vidro
     oled_retangulo(x - 2, y + 11, 48, 42, true);
     oled_retangulo(x + 2, y + 14, 40, 24, true);
     oled_linha_h(x + 3, y + 16, 38, true);                // trilho
-    oled_linha_v(x + 22, y + 17, 7, true);                // cabo parado
-    desenho_garra_lado(x + 22, y + 23, 30);
+    // Apagada: garra parada no meio. Acesa: a garra passeia pelo trilho e o cabo sobe/desce
+    int gx = x + 22, cabo = 7;
+    if (acesa) {
+        gx   = x + 22 + (int)lroundf(13.0f * sinf((float)quadro * 0.10f));
+        cabo = 5 + (int)lroundf(3.0f * (1.0f + sinf((float)quadro * 0.23f)));
+    }
+    oled_linha_v(gx, y + 17, cabo, true);                 // cabo
+    desenho_garra_lado(gx, y + 16 + cabo, 30);
     desenho_pelucia_mini(x + 9, y + 33, PELUCIA_URSO, true);
     desenho_pelucia_mini(x + 35, y + 33, PELUCIA_GATO, true);
     if (!acesa) {                                         // vidro escuro: apaga metade dos pixels

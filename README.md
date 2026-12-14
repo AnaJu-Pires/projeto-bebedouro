@@ -11,7 +11,7 @@ Aqui ele foi reescrito com **7 tasks do FreeRTOS agrupadas por funcionalidade** 
 | BT1 (SW1) | 23 | ficha / troca o eixo X-Y / segurado = páginas |
 | BT2 (SW2) | 18 | dificuldade / desce a garra |
 | Chave DIP (SW3) | 4 | liga/desliga a máquina |
-| Potenciômetro (RV1) | 34 (ADC1_CH6) | move a garra no eixo escolhido |
+| Potenciômetro (RV1) | 34 (ADC1_CH6) | **joystick**: meio = parada, girar = anda (mais giro = mais rápido) |
 | LED1/LED2/LED3 | 26/27/14 | eixo X e eixo Y; verde = turbo (fácil/normal) ou **radar** (difícil, pelúcias escondidas); cor da dificuldade |
 | Buzzer ativo | 13 | ritmos de bipes (cronômetro, prêmio, etc.) |
 | Relé K1 | 19 | eletroímã/solenoide que fecha a garra |

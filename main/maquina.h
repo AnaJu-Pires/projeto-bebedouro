@@ -122,11 +122,11 @@ typedef struct {
     int64_t          pagina_desde_ms;
     dificuldade_t    dificuldade;
     bool             eixo_y;              // false = movendo X, true = movendo Y
-    bool             eixo_travado;        // trocou de eixo: espera o POT "encontrar" a garra
-    int              trava_dir;           // +1 = girar o POT para aumentar, -1 = diminuir
+    int              garra_dir;           // joystick: -1 = para trás, 0 = parada, +1 = para frente
+    bool             sopro_armado;        // turbo só aceita sopro NOVO (sensor "secou" antes)
     int64_t          menu_ate_ms;         // standby: mostra o menu de nível até este instante
     float            garra_x, garra_y;    // posição da garra (0..100)
-    float            garra_vel;           // velocidade atual do carrinho (unidades/s)
+    float            garra_vel;           // velocidade atual do carrinho (unidades/s, >= 0)
     int              altura_pct;          // 0 = lá em cima, 100 = no fundo (animação)
     pelucia_t        pelucias[PELUCIAS_MAX];
     int              qtd_pelucias;
@@ -160,7 +160,7 @@ typedef struct {
     // ===== task_entradas =====
     bool chave_dip;
     int  pot_bruto;                       // média 0..4095
-    int  pot_pct;                         // 0..100 = posição pedida para a garra
+    int  pot_pct;                         // 0..100 = joystick (50 = parada)
 
     // ===== task_atuadores =====
     int   motor_pct;                      // PWM aplicado agora (com rampa)

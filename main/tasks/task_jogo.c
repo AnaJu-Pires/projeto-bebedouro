@@ -28,7 +28,6 @@
 #include "recordes.h"
 
 static bool salvar_recordes_pendente = false;
-static bool sopro_anterior = false;
 static int  ultimo_tic_s = -1;
 
 // ---------------- ajudantes (todos chamados COM o mutex_sistema já pego) ----------------
@@ -83,7 +82,7 @@ static void comecar_partida(void)
     sistema.garra_vel = 0;
     sistema.altura_pct = 0;
     sistema.eixo_y = false;
-    sistema.eixo_travado = false;      // no começo a garra vai até o POT no eixo X
+    sistema.garra_dir = 0;
     sistema.turbo = false;
     sistema.carregando = false;
     sistema.escorregou = false;
@@ -93,7 +92,9 @@ static void comecar_partida(void)
     sistema.pontos = 0;
     sistema.inicio_partida_ms = agora_ms();
     sistema.tempo_restante_s = jogo_tempo_partida_s(dif);
-    sopro_anterior = sistema.sopro;     // só vale sopro que começar DURANTE a partida
+    // Rearme do sopro: se o sensor ainda está "molhado" de um sopro anterior (por
+    // exemplo, da partida passada), o turbo fica desarmado até ele secar.
+    sistema.sopro_armado = !sistema.sopro;
     ultimo_tic_s = -1;
 
     printf("\n=== FICHA INSERIDA! %s, %d pelucias ===\n", jogo_nome_dificuldade(dif),
@@ -239,11 +240,7 @@ static void tratar_evento(const evento_t *ev)
     case ESTADO_JOGANDO:
         if (eixo) {
             sistema.eixo_y = !sistema.eixo_y;       // igual ao original: BT1 troca o eixo
-            // Trava: o novo eixo só se mexe depois que o POT "encontrar" a garra
-            float pos = sistema.eixo_y ? sistema.garra_y : sistema.garra_x;
-            sistema.eixo_travado = fabsf((float)sistema.pot_pct - pos) > CAPTURA_EIXO;
-            if (sistema.eixo_travado) definir_aviso("POT: ENCONTRE A GARRA", 2000);
-            tocar_som(SOM_CLIQUE);
+            tocar_som(SOM_CLIQUE);                  // joystick: nada pula, nada para encontrar
         } else if (garra) {
             descer_garra();
         } else if (ev->tipo == EVT_CMD_SOPRO) {
@@ -273,22 +270,14 @@ static void tratar_evento(const evento_t *ev)
 
 static void passo_jogando(int64_t agora, float dt_s)
 {
-    // 1) Carrinho: anda até a posição do POT no eixo escolhido, na velocidade do motor.
-    //    Depois de trocar de eixo, fica TRAVADO até o POT chegar perto da garra.
-    float alvo = (float)sistema.pot_pct;
+    // 1) Carrinho: o POT é um JOYSTICK. Meio = parada; girar = andar naquele sentido,
+    //    quanto mais girar, mais rápido. Só o eixo escolhido (BT1) se move.
+    float pedida = jogo_velocidade_joystick(sistema.pot_pct, JOY_ZONA_MORTA,
+                                            GARRA_VELOCIDADE_MIN, GARRA_VELOCIDADE_MAX);
     float *eixo = sistema.eixo_y ? &sistema.garra_y : &sistema.garra_x;
     float vel = 0;
-    if (sistema.eixo_travado) {
-        if (fabsf(alvo - *eixo) <= CAPTURA_EIXO) {
-            sistema.eixo_travado = false;           // encontrou: destrava
-            tocar_som(SOM_CLIQUE);
-        } else {
-            sistema.trava_dir = alvo < *eixo ? +1 : -1;   // para que lado girar o POT
-        }
-    }
-    if (!sistema.eixo_travado) {
-        *eixo = jogo_mover_eixo(*eixo, alvo, GARRA_VELOCIDADE_MAX, dt_s, &vel);
-    }
+    *eixo = jogo_andar_eixo(*eixo, pedida, dt_s, &vel);
+    sistema.garra_dir = vel > 0.01f ? (pedida > 0 ? +1 : -1) : 0;   // no fim do trilho: 0
     sistema.garra_vel = vel;
     sistema.motor_pedido_pct = vel > 0.5f
         ? MOTOR_PCT_MIN_ANDANDO + (int)((100 - MOTOR_PCT_MIN_ANDANDO) * vel / GARRA_VELOCIDADE_MAX)
@@ -309,9 +298,10 @@ static void passo_jogando(int64_t agora, float dt_s)
         sistema.distancia_radar = sistema.distancia;
     }
 
-    // 3) Sopro no DHT11 (borda de subida) = turbo
-    if (sistema.sopro && !sopro_anterior) ativar_turbo();
-    sopro_anterior = sistema.sopro;
+    // 3) Sopro no DHT11 = turbo. Só vale um sopro NOVO: primeiro o sensor precisa
+    //    "secar" (sopro terminado) dentro desta partida, depois um sopro liga o turbo.
+    if (!sistema.sopro) sistema.sopro_armado = true;
+    else if (sistema.sopro_armado) ativar_turbo();
 
     // 4) Relógio: bipes nos últimos segundos e descida automática no fim
     int decorrido_ms = (int)(agora - sistema.inicio_partida_ms);

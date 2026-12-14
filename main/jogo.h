@@ -65,9 +65,13 @@ int   jogo_chance_escorregar(dificuldade_t dif, pegada_t pegada, bool turbo);
 
 uint32_t jogo_pontos(dificuldade_t dif, int segundos_restantes);
 
-// Anda 'atual' em direção a 'alvo' sem passar da velocidade máxima. Devolve a nova
-// posição e escreve a velocidade usada (unidades/s, sempre >= 0).
-float jogo_mover_eixo(float atual, float alvo, float vel_max, float dt_s, float *velocidade);
+// Joystick: converte o POT (0..100 %) em velocidade com sinal (unidades/s).
+// Zona morta no meio = 0; fora dela cresce de vel_min até vel_max no fim do curso.
+float jogo_velocidade_joystick(int pot_pct, int zona_morta, float vel_min, float vel_max);
+
+// Anda o eixo com a velocidade pedida, sem sair do campo (0..100). Devolve a nova
+// posição e escreve a velocidade real (unidades/s, >= 0; vira 0 ao bater no limite).
+float jogo_andar_eixo(float atual, float velocidade, float dt_s, float *velocidade_real);
 
 // Meio período (ms) do pisca do LED radar: perto = rápido, longe = devagar (igual ao original)
 uint32_t jogo_radar_meio_periodo_ms(float distancia);
