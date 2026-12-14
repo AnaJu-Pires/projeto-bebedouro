@@ -9,6 +9,7 @@
 #include "esp_adc/adc_oneshot.h"
 #include "dht11.h"
 #include "oled.h"
+#include "nvs_flash.h"
 
 // ---------------- PWM (LEDC) da carga no J5 ----------------
 #define PWM_MODO        LEDC_LOW_SPEED_MODE
@@ -73,7 +74,7 @@ void configurar_perifericos(void)
     };
     mostrar("botoes/DIP", gpio_config(&btn_conf));
 
-    // PWM (LEDC) da válvula/bomba no J5: 200 Hz, 10 bits
+    // PWM (LEDC) do motor no J5: 200 Hz, 10 bits
     ledc_timer_config_t ledc_timer = {
         .speed_mode      = PWM_MODO,
         .duty_resolution = PWM_RESOLUCAO,
@@ -89,7 +90,7 @@ void configurar_perifericos(void)
         .timer_sel  = PWM_TIMER,
         .intr_type  = LEDC_INTR_DISABLE,
         .gpio_num   = PINO_PWM_CARGA,
-        .duty       = 0,                // válvula começa fechada
+        .duty       = 0,                // motor começa parado
         .hpoint     = 0
     };
     if (err == ESP_OK) err = ledc_channel_config(&ledc_channel);
@@ -127,6 +128,14 @@ void configurar_perifericos(void)
     // DHT11 (dreno aberto) e barramento I2C do OLED: structs dentro dos drivers em components/
     mostrar("DHT11", dht11_configurar());
     mostrar("I2C (OLED)", i2c_placa_configurar());
+
+    // NVS (memória flash não volátil): guarda os recordes mesmo com a placa desligada
+    err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();          // partição cheia ou de outra versão: apaga e recomeça
+        err = nvs_flash_init();
+    }
+    mostrar("NVS (recordes)", err);
 }
 
 // ---------------- saídas ----------------
@@ -148,7 +157,7 @@ void apagar_todos_leds(void)
 void buzzer_definir(bool ligado) { gpio_set_level(PINO_BUZZER, ligado ? 1 : 0); }
 void rele_definir(bool ligado)   { gpio_set_level(PINO_RELE, ligado ? 1 : 0); }
 
-void bomba_definir_pct(int duty_pct)
+void motor_definir_pct(int duty_pct)
 {
     if (duty_pct < 0)   duty_pct = 0;
     if (duty_pct > 100) duty_pct = 100;

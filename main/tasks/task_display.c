@@ -1,8 +1,8 @@
 /*
- * task_oled - display SSD1306 128x64 no I2C (SDA 21 / SCL 22, endereço 0x3C)
+ * task_display - grupo INTERFACE: OLED SSD1306 128x64 no I2C (SDA 21 / SCL 22, 0x3C)
  *
- * ~10 quadros por segundo: espera o semaforo_tela por até params->quadro_ms.
- * Se a task_estado sinalizar (botão, troca de estado), redesenha na hora;
+ * ~12 quadros por segundo: espera o semaforo_tela por até params->quadro_ms.
+ * Se a task_jogo sinalizar (botão, troca de estado), redesenha na hora;
  * senão redesenha por tempo, para as animações continuarem.
  * Copia a struct com o mutex e desenha com a cópia (o mutex fica preso só
  * alguns microssegundos, e não os ~25 ms da transferência I2C).
@@ -12,17 +12,17 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "tarefas.h"
-#include "bebedouro.h"
+#include "maquina.h"
 #include "oled.h"
 #include "telas.h"
 
-#define QUADROS_ABERTURA  25
+#define QUADROS_ABERTURA  30
 
 static bool iniciar_display(uint8_t endereco)
 {
     uint8_t enderecos[8];
     int qtd = i2c_placa_escanear(enderecos, 8);
-    printf("[task_oled] I2C: %d dispositivo(s):", qtd);
+    printf("[task_display] I2C: %d dispositivo(s):", qtd);
     for (int i = 0; i < qtd; i++) printf(" 0x%02X", enderecos[i]);
     printf("\n");
 
@@ -31,16 +31,16 @@ static bool iniciar_display(uint8_t endereco)
     return false;
 }
 
-void task_oled(void *pvParameters)
+void task_display(void *pvParameters)
 {
-    params_oled_t *params = (params_oled_t *)pvParameters;
+    params_display_t *params = (params_display_t *)pvParameters;
 
     while (!iniciar_display(params->endereco_i2c)) {
-        printf("[task_oled] OLED nao respondeu. Tentando de novo em 5 s.\n");
+        printf("[task_display] OLED nao respondeu. Tentando de novo em 5 s.\n");
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 
-    // Animação de abertura: copo enchendo
+    // Animação de abertura: a garra desce e pega o ursinho
     for (uint32_t q = 0; q < QUADROS_ABERTURA; q++) {
         oled_limpar();
         tela_abertura(q);
@@ -55,7 +55,7 @@ void task_oled(void *pvParameters)
         copiar_sistema(&copia);
         telas_desenhar(&copia, quadro++);
         if (oled_atualizar() != ESP_OK) {
-            printf("[task_oled] Falha no I2C ao atualizar o display\n");
+            printf("[task_display] Falha no I2C ao atualizar o display\n");
             vTaskDelay(pdMS_TO_TICKS(500));
         }
     }

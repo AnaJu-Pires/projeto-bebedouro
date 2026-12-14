@@ -1,23 +1,32 @@
 /*
- * task_botoes - SW1 (BT1), SW2 (BT2) e chave DIP SW3
- * Periódica (params->periodo_ms = 10 ms). Debounce por tempo, sem vTaskDelay no meio,
- * então nenhum clique é perdido. Cada ação vira um evento (struct) na fila_eventos.
+ * task_entradas - grupo ENTRADAS: BT1 (SW1), BT2 (SW2), chave DIP (SW3) e potenciômetro (RV1)
  *
- *   BT1 clique      -> água NATURAL (liga / para)          [igual ao projeto da Nathalie]
- *   BT2 clique      -> água GELADA  (liga / para)          [igual ao projeto da Nathalie]
- *   BT1 segurado    -> próxima página de informação no OLED
- *   Chave DIP       -> liga / desliga geral
+ * Periódica (params->periodo_ms = 10 ms), prioridade mais alta (4): nenhum clique se perde.
  *
- * No projeto da Nathalie os botões eram lidos por interrupção (ISR) com debounce de 200 ms.
- * Aqui a varredura de 10 ms com debounce de 40 ms responde mais rápido e ainda separa
- * clique curto de pressão longa, coisa que a ISR por borda não fazia.
+ * Botões: debounce por tempo, sem vTaskDelay no meio. Cada ação vira um evento (struct)
+ * na fila_eventos para a task_jogo:
+ *   BT1 clique   -> EVT_BT1_CLIQUE   (standby: ficha | jogando: troca o eixo)
+ *   BT1 segurado -> EVT_BT1_LONGO    (standby: próxima página de informação)
+ *   BT2 clique   -> EVT_BT2_CLIQUE   (standby: dificuldade | jogando: desce a garra)
+ *   DIP          -> EVT_DIP_LIGOU / EVT_DIP_DESLIGOU
+ *
+ * No projeto original os botões eram lidos por interrupção na borda de SUBIDA com
+ * pull-down interno. Na placa do Gabriel os botões têm pull-up de 10 k e fecham para o
+ * GND (apertado = 0), então aqui a lógica é invertida e a leitura é por varredura:
+ * 10 ms de período com 40 ms de debounce separa clique curto de pressão longa,
+ * o que a ISR por borda não fazia.
+ *
+ * Potenciômetro: a cada params->pot_a_cada períodos (50 ms) lê 16 amostras do ADC1_CH6
+ * (GPIO34), descarta a maior e a menor e faz a média. O original fazia média móvel de 8.
  */
 #include <stdio.h>
 #include <stdbool.h>
+#include <limits.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tarefas.h"
-#include "bebedouro.h"
+#include "maquina.h"
+#include "config_pelucia.h"
 #include "placa.h"
 
 typedef struct {
@@ -64,9 +73,27 @@ static void atualizar_botao(botao_t *b, int64_t agora, uint32_t debounce_ms)
     }
 }
 
-void task_botoes(void *pvParameters)
+// Média de 'amostras' leituras sem a maior e a menor (o ADC do ESP32 é ruidoso)
+static bool ler_potenciometro(int amostras, int *media)
 {
-    params_botoes_t *params = (params_botoes_t *)pvParameters;
+    int soma = 0, menor = INT_MAX, maior = INT_MIN, validas = 0;
+    for (int i = 0; i < amostras; i++) {
+        int bruto;
+        if (pot_ler_bruto(&bruto) == ESP_OK) {
+            soma += bruto;
+            if (bruto < menor) menor = bruto;
+            if (bruto > maior) maior = bruto;
+            validas++;
+        }
+    }
+    if (validas <= 2) return false;
+    *media = (soma - menor - maior) / (validas - 2);
+    return true;
+}
+
+void task_entradas(void *pvParameters)
+{
+    params_entradas_t *params = (params_entradas_t *)pvParameters;
     int64_t agora = agora_ms();
 
     botao_t bt1 = { .ler = botao1_pressionado, .longo_ms = params->longo_ms,
@@ -86,9 +113,10 @@ void task_botoes(void *pvParameters)
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);
     sistema.chave_dip = dip.estavel;
     xSemaphoreGive(mutex_sistema);
-    printf("[task_botoes] Chave DIP no boot: %s\n", dip.estavel ? "ON" : "OFF");
+    printf("[task_entradas] Chave DIP no boot: %s\n", dip.estavel ? "ON" : "OFF");
     enviar_evento(dip.estavel ? EVT_DIP_LIGOU : EVT_DIP_DESLIGOU, ORIGEM_BOTOES);
 
+    uint32_t ciclo = 0;
     TickType_t ultimo_acordar = xTaskGetTickCount();
     while (1) {
         agora = agora_ms();
@@ -100,6 +128,16 @@ void task_botoes(void *pvParameters)
             sistema.chave_dip = dip.estavel;
             xSemaphoreGive(mutex_sistema);
             enviar_evento(dip.estavel ? EVT_DIP_LIGOU : EVT_DIP_DESLIGOU, ORIGEM_BOTOES);
+        }
+
+        int media;
+        if (ciclo++ % params->pot_a_cada == 0 && ler_potenciometro(params->pot_amostras, &media)) {
+            int pct = media * 100 / (POT_ESCALA - 1);     // = map(valor, 0, 4095, 0, 100)
+            if (pct > 100) pct = 100;
+            xSemaphoreTake(mutex_sistema, portMAX_DELAY);
+            sistema.pot_bruto = media;
+            sistema.pot_pct   = pct;
+            xSemaphoreGive(mutex_sistema);
         }
         esperar_proximo_periodo(&ultimo_acordar, params->periodo_ms);
     }

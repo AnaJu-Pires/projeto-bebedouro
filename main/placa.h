@@ -1,8 +1,8 @@
 /*
  * placa.h - acesso ao hardware da placa GRUSEMB (placa do Gabriel)
  *
- * Mesma ideia do placa.c do purificador da Nathalie, agora com TODOS os periféricos da
- * placa nova. A configuração é feita como nos slides da aula U2.4 (Exemplo 5): uma função
+ * Mesmo placa.c usado no bebedouro e na cafeteira: TODOS os periféricos da placa.
+ * A configuração é feita como nos slides da aula U2.4 (Exemplo 5): uma função
  * configurar_perifericos() que preenche as structs do ESP-IDF (gpio_config_t,
  * ledc_timer_config_t, ledc_channel_config_t, adc_oneshot_*_cfg_t, uart_config_t)
  * e chama a função de configuração de cada uma.
@@ -28,12 +28,12 @@ void configurar_perifericos(void);
 void leds_definir(int indice, bool ligado);     // índice 0, 1 ou 2 (LED1, LED2, LED3)
 void apagar_todos_leds(void);
 void buzzer_definir(bool ligado);                // buzzer ATIVO: nível alto = som
-void rele_definir(bool ligado);                  // relé K1 (refrigeração)
-void bomba_definir_pct(int duty_pct);            // PWM no J5 (válvula/bomba), 0..100 %
+void rele_definir(bool ligado);                  // relé K1 = eletroímã/solenoide da garra
+void motor_definir_pct(int duty_pct);            // PWM no J5 = motor do carrinho/guincho, 0..100 %
 
 // Entradas (todas com pull-up: apertado/ligado = nível 0)
-bool botao1_pressionado(void);                   // BT1 = água natural
-bool botao2_pressionado(void);                   // BT2 = água gelada
+bool botao1_pressionado(void);                   // BT1 = ficha / troca eixo
+bool botao2_pressionado(void);                   // BT2 = dificuldade / desce a garra
 bool chave_dip_ligada(void);                     // DIP = liga/desliga geral
 esp_err_t pot_ler_bruto(int *valor);             // ADC1 canal 6, 0..4095
 
