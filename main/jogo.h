@@ -48,8 +48,12 @@ int   jogo_tempo_partida_s(dificuldade_t dif);
 // Sorteia 'qtd' pelúcias sem deixar duas muito perto uma da outra
 void  jogo_sortear_pelucias(pelucia_t *pelucias, int qtd, gerador_aleatorio_t aleatorio);
 
-// Índice da pelúcia mais próxima de (x, y) e a distância até ela
-int   jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, float *distancia);
+// Índice da pelúcia mais próxima de (x, y) e a distância até ela.
+// por_eixo = false: distância em linha reta (Pitágoras), o círculo do OLED (fácil/normal)
+// por_eixo = true:  maior erro entre os dois eixos, max(|dx|, |dy|): só é <= margem se
+//                   os DOIS eixos estiverem dentro da margem (regra do original, difícil)
+int   jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, bool por_eixo,
+                      float *distancia);
 
 // Margem de acerto (unidades do campo). Turbo = margem x1,5.
 float jogo_margem(dificuldade_t dif, bool turbo);

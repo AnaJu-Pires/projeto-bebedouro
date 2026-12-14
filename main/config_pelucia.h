@@ -48,18 +48,25 @@
 #define REVELACAO_MS              2500   // depois da garra: mostra onde as pelúcias estavam
 #define RESULTADO_MS              6500   // revelação + resultado, antes de voltar ao standby
 
+// ---------------- trava do eixo ----------------
+// Ao trocar de eixo (BT1) o POT ainda está na posição do eixo anterior. Para a garra
+// não andar sozinha, o novo eixo fica TRAVADO até o POT chegar perto da posição atual
+// dele ("encontrar a garra"); daí em diante segue o POT normalmente.
+#define CAPTURA_EIXO              3      // unidades de distância para destravar
+
 // ---------------- dificuldade ----------------
 // margem   = distância máxima (unidades) entre a garra e a pelúcia para pegar FIRME
 // raspão   = até 2x a margem: a garra pega, mas pode escorregar
-// pelúcias = quantas são sorteadas. No FÁCIL e no NORMAL aparecem no OLED; no DIFÍCIL
-//            ficam escondidas e o LED verde vira RADAR (a única pista). Em todos os
-//            níveis a tela de revelação mostra onde estavam depois da descida.
+// pelúcias = quantas são sorteadas. No FÁCIL e no NORMAL aparecem no OLED (distância em
+//            linha reta, o círculo da tela). No DIFÍCIL há UMA pelúcia escondida e o LED
+//            verde vira RADAR do eixo que está sendo movido, como no projeto original;
+//            para pegar, os DOIS eixos precisam estar dentro da margem.
 #define MARGEM_FACIL              9
 #define MARGEM_NORMAL             6
-#define MARGEM_DIFICIL            4
+#define MARGEM_DIFICIL            5      // por eixo
 #define PELUCIAS_FACIL            4
 #define PELUCIAS_NORMAL           3
-#define PELUCIAS_DIFICIL          2
+#define PELUCIAS_DIFICIL          1      // a "pelúcia secreta" do original
 #define ESCORREGA_FIRME_FACIL     0      // chance (%) de escorregar com pegada firme
 #define ESCORREGA_FIRME_NORMAL    15
 #define ESCORREGA_FIRME_DIFICIL   30
@@ -72,11 +79,20 @@
 #define PONTOS_POR_SEGUNDO        5      // + 5 por segundo que sobrou no relógio
 
 // ---------------- DHT11: sopro = GARRA TURBO ----------------
-// O ar que sai do pulmão é quase saturado de vapor. Soprando no DHT11 a umidade sobe
-// 10 a 40 pontos em 1 ou 2 leituras. Se subir LIMIAR acima da média lenta (a "base"),
-// é sopro: na partida em andamento a garra vira TURBO (margem x1,5 e não escorrega
-// pegando firme; de raspão a chance cai para ESCORREGA_TURBO_RASPAO).
-#define SOPRO_LIMIAR_UR           8      // pontos de umidade acima da base
+// O ar que sai do pulmão é quente (~34 °C) e quase saturado de vapor. Três sinais de
+// sopro (basta um):
+//   1) SUBIDA RÁPIDA: a umidade sobe SOPRO_SUBIDA_UR pontos de uma leitura para a outra
+//      (não depende de quanto a umidade já está: funciona até em sala úmida);
+//   2) CALOR: a temperatura passa SOPRO_SUBIDA_C acima da média lenta;
+//   3) NÍVEL: a umidade passa o limiar acima da média lenta (a "base"). O limiar
+//      diminui quando a base está alta, porque o DHT11 só mede até ~90 % UR.
+// Na partida, o sopro vira TURBO (margem x1,5 e não escorrega pegando firme; de
+// raspão a chance cai para ESCORREGA_TURBO_RASPAO).
+#define SOPRO_LIMIAR_UR           8      // pontos de umidade acima da base (sala seca)
+#define SOPRO_LIMIAR_MIN_UR       3      // limiar mínimo (sala muito úmida)
+#define SOPRO_SUBIDA_UR           3      // subida entre duas leituras seguidas (1 s)
+#define SOPRO_SUBIDA_C            2      // °C acima da média lenta da temperatura
+#define DHT_UR_MAX                90     // fim da faixa de medida do DHT11 (datasheet)
 #define SOPRO_BASE_ALFA           0.10f  // média móvel exponencial da base (sem sopro)
 #define SOPRO_RECALIBRA_S         40     // sopro "eterno" (ambiente mudou): base = leitura
 #define TURBO_MARGEM_X10          15     // margem x1,5

@@ -32,6 +32,16 @@ void desenho_garra_lado(int x, int y, int abertura);
 // Monte de pelúcias no fundo da máquina (vista de lado)
 void desenho_monte(int x, int y, int largura);
 
+// Peças do "fliperama" (telas de standby, abertura, resultado, desligada)
+void desenho_pelucia_grande(int cx, int cy, tipo_pelucia_t tipo, int escala);
+void desenho_trofeu_grande(int x, int y);                  // 21x24
+void desenho_moeda(int cx, int cy, int r);
+void desenho_power(int cx, int cy, int r);                 // símbolo de liga/desliga
+void desenho_lampadas(int x, int y, int largura, int altura, uint32_t quadro);
+void desenho_maquina_frente(int x, int y, bool acesa, uint32_t quadro);   // ~48x53
+void desenho_vapor(int x, int y, uint32_t quadro);
+void desenho_confete(uint32_t quadro);
+
 // Termômetro vertical (x, y = topo), altura h, preenchido em pct
 void desenho_termometro(int x, int y, int h, int pct);
 

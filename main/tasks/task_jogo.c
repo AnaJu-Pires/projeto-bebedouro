@@ -83,6 +83,7 @@ static void comecar_partida(void)
     sistema.garra_vel = 0;
     sistema.altura_pct = 0;
     sistema.eixo_y = false;
+    sistema.eixo_travado = false;      // no começo a garra vai até o POT no eixo X
     sistema.turbo = false;
     sistema.carregando = false;
     sistema.escorregou = false;
@@ -108,6 +109,7 @@ static void comecar_partida(void)
 static void ativar_turbo(void)
 {
     if (sistema.estado != ESTADO_JOGANDO || sistema.turbo) return;
+    sistema.forca_sopro_pct = 100;
     sistema.turbo = true;
     definir_aviso("SOPRO! GARRA TURBO", 2500);
     tocar_som(SOM_TURBO);
@@ -219,6 +221,7 @@ static void tratar_evento(const evento_t *ev)
             tocar_som(SOM_CLIQUE);
         } else if (nivel) {
             trocar_dificuldade();
+            sistema.menu_ate_ms = agora_ms() + 4000;    // mostra o menu de nível por 4 s
         } else if (ficha) {
             if (sistema.bobina_quente) {            // proteção (pode esquentar no meio)
                 tocar_som(SOM_NEGADO);
@@ -236,6 +239,10 @@ static void tratar_evento(const evento_t *ev)
     case ESTADO_JOGANDO:
         if (eixo) {
             sistema.eixo_y = !sistema.eixo_y;       // igual ao original: BT1 troca o eixo
+            // Trava: o novo eixo só se mexe depois que o POT "encontrar" a garra
+            float pos = sistema.eixo_y ? sistema.garra_y : sistema.garra_x;
+            sistema.eixo_travado = fabsf((float)sistema.pot_pct - pos) > CAPTURA_EIXO;
+            if (sistema.eixo_travado) definir_aviso("POT: ENCONTRE A GARRA", 2000);
             tocar_som(SOM_CLIQUE);
         } else if (garra) {
             descer_garra();
@@ -267,19 +274,40 @@ static void tratar_evento(const evento_t *ev)
 static void passo_jogando(int64_t agora, float dt_s)
 {
     // 1) Carrinho: anda até a posição do POT no eixo escolhido, na velocidade do motor.
-    //    (No original a posição "pulava" para o POT ao trocar de eixo.)
+    //    Depois de trocar de eixo, fica TRAVADO até o POT chegar perto da garra.
     float alvo = (float)sistema.pot_pct;
+    float *eixo = sistema.eixo_y ? &sistema.garra_y : &sistema.garra_x;
     float vel = 0;
-    if (sistema.eixo_y) sistema.garra_y = jogo_mover_eixo(sistema.garra_y, alvo, GARRA_VELOCIDADE_MAX, dt_s, &vel);
-    else                sistema.garra_x = jogo_mover_eixo(sistema.garra_x, alvo, GARRA_VELOCIDADE_MAX, dt_s, &vel);
+    if (sistema.eixo_travado) {
+        if (fabsf(alvo - *eixo) <= CAPTURA_EIXO) {
+            sistema.eixo_travado = false;           // encontrou: destrava
+            tocar_som(SOM_CLIQUE);
+        } else {
+            sistema.trava_dir = alvo < *eixo ? +1 : -1;   // para que lado girar o POT
+        }
+    }
+    if (!sistema.eixo_travado) {
+        *eixo = jogo_mover_eixo(*eixo, alvo, GARRA_VELOCIDADE_MAX, dt_s, &vel);
+    }
     sistema.garra_vel = vel;
     sistema.motor_pedido_pct = vel > 0.5f
         ? MOTOR_PCT_MIN_ANDANDO + (int)((100 - MOTOR_PCT_MIN_ANDANDO) * vel / GARRA_VELOCIDADE_MAX)
         : 0;
 
     // 2) Pelúcia mais próxima (radar do DIFÍCIL e avaliação da pegada)
+    //    Difícil: regra do original (os dois eixos dentro da margem) e o radar mede SÓ
+    //    o eixo que está sendo movido. Fácil/normal: linha reta (o círculo do OLED).
+    bool por_eixo = jogo_pelucias_escondidas(sistema.dificuldade);
     sistema.mais_perto = jogo_mais_perto(sistema.pelucias, sistema.qtd_pelucias,
-                                         sistema.garra_x, sistema.garra_y, &sistema.distancia);
+                                         sistema.garra_x, sistema.garra_y, por_eixo,
+                                         &sistema.distancia);
+    if (por_eixo && sistema.mais_perto >= 0) {
+        const pelucia_t *p = &sistema.pelucias[sistema.mais_perto];
+        sistema.distancia_radar = sistema.eixo_y ? fabsf(sistema.garra_y - p->y)
+                                                 : fabsf(sistema.garra_x - p->x);
+    } else {
+        sistema.distancia_radar = sistema.distancia;
+    }
 
     // 3) Sopro no DHT11 (borda de subida) = turbo
     if (sistema.sopro && !sopro_anterior) ativar_turbo();
@@ -386,7 +414,9 @@ static void copiar_leitura_dht(const leitura_dht_t *l)
         sistema.temp_ambiente_c = l->temperatura_c;
         sistema.umidade_pct     = l->umidade_pct;
         sistema.umidade_base    = l->umidade_base;
+        sistema.limiar_ur       = l->limiar_ur;
         sistema.sopro           = l->sopro;
+        if (!sistema.turbo) sistema.forca_sopro_pct = l->forca_sopro_pct;
     }
     sistema.dht_falhas = l->falhas;
 }

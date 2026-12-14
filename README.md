@@ -34,5 +34,6 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-O buzzer (5 V) e a carga do J5 só funcionam com a fonte da placa ligada; pelo USB o
-jogo inteiro roda, mas sem som e sem o motor.
+O ESP32 é alimentado só pelo USB. O relé (12 V), o buzzer (5 V) e a saída J5 precisam
+da fonte no J1 (15 a 25 V). Para tudo funcionar, ligue **USB e fonte juntos**; só com o
+USB o jogo inteiro roda, mas sem relé, som e motor.

@@ -27,22 +27,29 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 
 ## 2. Como se joga
 
-1. **Chave DIP em ON** liga a máquina. O OLED mostra o ursinho e "INSIRA FICHA".
+1. **Chave DIP em ON** liga a máquina. O OLED entra no "modo atração" de fliperama.
 2. **BT2** troca a dificuldade. O LED da cor acende: verde = FÁCIL, azul = NORMAL,
    vermelho = DIFÍCIL.
 3. **BT1** é a ficha e começa a partida (30 s; 45 s no difícil). As pelúcias são
-   sorteadas no campo. No fácil e no normal elas aparecem no OLED; no **difícil ficam
-   escondidas**.
+   sorteadas no campo. No fácil e no normal elas aparecem no OLED; no **difícil há uma
+   pelúcia escondida** (a "pelúcia secreta" do original).
 4. O **POT** move a garra. O carrinho anda até a posição do POT na velocidade do motor.
    **BT1** troca o eixo (LED vermelho = X, LED azul = Y).
+   **Trava do eixo:** ao trocar de eixo, o POT ainda está na posição do eixo anterior.
+   Para a garra não andar sozinha, o novo eixo fica **parado** até você girar o POT e
+   "encontrar" a garra (chegar a 3 unidades da posição dela). O OLED mostra `>>` ou
+   `<<` piscando, indicando para que lado girar. Depois disso ela segue o POT.
 5. O **LED verde** muda de papel conforme o nível:
-   - **Difícil:** é o **radar**, como no original, e a única pista. Pisca mais rápido
-     quanto mais perto da pelúcia mais próxima e fica aceso fixo dentro da margem.
+   - **Difícil:** é o **radar**, como no original, e a única pista. Ele mede **só o eixo
+     que você está movendo**: pisca mais rápido quanto mais perto e fica aceso fixo
+     quando aquele eixo está dentro da margem. Acerte o X até o LED ficar fixo, troque
+     para o Y e faça o mesmo.
    - **Fácil e normal:** as pelúcias já aparecem no OLED, então ele não é radar. Ele
      **acende quando a GARRA TURBO está ativa**.
 6. **Soprar no DHT11** durante a partida ativa a **GARRA TURBO**: a margem fica 1,5 vez
-   maior e a pegada firme não escorrega. No OLED aparece "SOPRO! GARRA TURBO" no rodapé,
-   "TURBO!" no painel e o círculo da margem cresce.
+   maior e a pegada firme não escorrega. Um **medidor de sopro** no painel mostra quanto
+   falta. Quando ativa, aparece "SOPRO! GARRA TURBO" no rodapé, "TURBO!" no painel e o
+   círculo da margem cresce.
 7. **BT2** desce a garra. Se o tempo acabar, ela desce sozinha.
 8. A garra desce, fecha, sobe (a pelúcia **pode escorregar**), leva até a saída e solta.
 9. O OLED **revela onde as pelúcias estavam** (2,5 s), com um "X" onde a garra desceu.
@@ -54,13 +61,17 @@ Esse projeto tinha alguns problemas, que foram corrigidos aqui:
 | | Fácil | Normal | Difícil |
 |---|---|---|---|
 | LED no standby | verde | azul | vermelho |
-| Pelúcias no campo | 4, visíveis | 3, visíveis | 2, **escondidas** |
+| Pelúcias no campo | 4, visíveis | 3, visíveis | 1, **escondida** |
 | LED verde na partida | turbo ativo | turbo ativo | **radar** |
 | Tempo da partida | 30 s | 30 s | 45 s |
-| Margem para pegada firme | 9 | 6 | 4 |
+| Margem para pegada firme | 9 (linha reta) | 6 (linha reta) | 5 **em cada eixo** |
 | Chance de escorregar com pegada firme | 0 % | 15 % | 30 % |
 | Chance de escorregar "de raspão" (até 2× a margem) | 50 % | 65 % | 80 % |
 | Pontos do prêmio | 100 | 200 | 300 |
+
+No fácil e no normal a distância é em linha reta (Pitágoras), que é o círculo do OLED.
+No difícil vale a regra do original: os **dois eixos** precisam estar dentro da margem,
+ou seja, `max(|dx|, |dy|) ≤ 5`.
 
 Os pontos são `100 × nível + 5 × segundos que sobraram`. Com turbo, a margem é 1,5×,
 a pegada firme nunca escorrega e a de raspão escorrega só 25 % das vezes.
@@ -82,6 +93,14 @@ a pegada firme nunca escorrega e a de raspão escorrega só 25 % das vezes.
 | UART2 (J4) | TX 17 / RX 16 | comandos e telemetria, 115200 8N1 |
 | NVS (flash interna) | - | placar permanente |
 
+**Alimentação (conferida no layout da placa):** o ESP32 é alimentado **só pelo USB**
+(o pino 5V da DevKit não está ligado na placa). A entrada J1 (15 a 25 V) passa pelo
+fusível F1 e vira **+12 V** no LM7812 e **+5 V** no LM7805.
+- **Precisa da fonte:** relé K1 (bobina de 12 V), buzzer (5 V), saída J5 (o PC817 e o
+  MOSFET puxam dos 12 V) e o +5 V do conector J4.
+- **Funciona só com o USB:** LEDs, botões, DIP, POT, DHT11, OLED e os dados do J4.
+- Para tudo funcionar: **USB e fonte ao mesmo tempo**.
+
 Todos os números de pino estão só em `components/placa_pinos/include/placa_pinos.h`.
 A configuração é feita por struct em `configurar_perifericos()` (`main/placa.c`), como
 no Exemplo 5 da aula U2.4.
@@ -98,7 +117,7 @@ main/
   recordes.c / .h     placar na NVS
   tarefas.h           structs de parâmetros, handles e protótipos das tasks
   tasks/task_*.c      as 7 tasks
-  ui/desenhos.c       ursinho, pelúcias 8x8, garra de cima e de lado, ícones
+  ui/desenhos.c       pelúcias, garra de cima e de lado, máquina de frente, moeda, confete, ícones
   ui/telas.c          uma função por tela do OLED
 components/           drivers do OLED e do DHT11 e o mapa de pinos (os mesmos do bebedouro)
 ```
@@ -165,8 +184,10 @@ o driver de potência ficam separados.
 A `task_jogo` espera um evento na fila por até 20 ms. Chegando ou não, ela faz um
 "passo de tempo":
 
-- **JOGANDO:** move a garra (`jogo_mover_eixo`), calcula a pelúcia mais próxima e a
-  distância (Pitágoras), procura o início de um sopro, conta o relógio (bipe por segundo
+- **JOGANDO:** move a garra (`jogo_mover_eixo`), ou espera o POT "encontrar" a garra
+  se o eixo estiver travado. Calcula a pelúcia mais próxima e a distância (linha reta no
+  fácil/normal, pior eixo no difícil) e a distância do radar (no difícil, só o eixo
+  ativo). Procura o início de um sopro, conta o relógio (bipe por segundo
   nos últimos 10 s) e desce a garra sozinha quando o tempo acaba.
 - **GARRA:** 5 fases, cada uma com duração fixa (sem `delay`):
 
@@ -183,23 +204,35 @@ dá suspense e imita a garra fraca das máquinas de verdade.
 
 ## 8. DHT11: soprar = GARRA TURBO
 
-**Ideia:** o ar que sai do pulmão é quente e quase saturado de vapor d'água. Quando
-alguém sopra no DHT11, a umidade relativa sobe 10 a 40 pontos em 1 ou 2 leituras.
+**Ideia:** o ar que sai do pulmão é quente (~34 °C) e quase saturado de vapor d'água.
+Soprando no DHT11, a umidade e a temperatura que ele mede sobem.
 
-**Como a `task_ambiente` detecta:**
+**O que deu errado no primeiro teste:** a umidade estava em 90 a 95 %. O DHT11 só mede de
+20 a 90 % (erro de ±5 %), então ele estava **saturado**. A regra antiga pedia
+"base + 8 pontos", o que daria 98 a 103 %, um valor que ele não mede. Além disso, depois de
+muitos sopros a água condensa no sensor e ele fica "preso" lá em cima por alguns minutos.
 
-1. Guarda uma **base**, que é a média móvel exponencial lenta da umidade:
-   `base = base + 0,10 × (umidade − base)`.
-2. Se `umidade ≥ base + 8`, é **sopro**. Durante o sopro a base fica congelada, senão
-   ela subiria junto e o sopro "sumiria".
-3. Se o "sopro" durar mais de 40 s, não era sopro, era o clima que mudou. Nesse caso a
-   base é recalibrada.
-4. A leitura vai para a `fila_dht` como um struct (temperatura, umidade, base e sopro).
+**Como a `task_ambiente` detecta agora** (basta UM dos três sinais):
+
+1. **Subida rápida:** a umidade subiu **3 pontos ou mais** desde a leitura anterior
+   (1 s antes). Não importa quanto a umidade já está, então funciona em sala úmida.
+2. **Calor:** a temperatura passou **2 °C** acima da média lenta da temperatura.
+3. **Nível:** a umidade passou o limiar acima da média lenta da umidade (a "base"). O
+   limiar é 8 pontos em sala seca e diminui até 3 quando a base chega perto de 90 %.
+
+As médias lentas são médias móveis exponenciais: `base = base + 0,10 × (leitura − base)`.
+Durante o sopro elas ficam congeladas, senão subiriam junto e o sopro "sumiria". Se o
+"sopro" durar mais de 40 s, era o ambiente que mudou, e as bases são recalibradas.
+
+Cada sinal vira uma fração (1,0 = dispara). A maior delas é o **medidor de sopro**
+(`forca_sopro_pct`), a barrinha ao lado do ícone de vento no painel da partida. Ela vai
+para a `fila_dht` junto com a leitura, num struct só.
 
 A `task_jogo` só ativa o turbo na **borda de subida** do sopro, durante a partida e uma
 vez por partida. Quem soprou antes de pôr a ficha não ganha turbo.
 
-**Para testar sem o sensor:** mande `SOPRO` pela UART do J4.
+**Dica:** sopre de perto e com força por 1 a 2 s. Se o sensor ficar molhado (umidade
+"travada" em 90 % ou mais), espere ele secar, ou use o comando `SOPRO` pela UART do J4.
 
 ## 9. Proteção térmica da bobina (relé K1)
 
@@ -223,23 +256,34 @@ até depois de a task ficar suspensa com a DIP em OFF.
 
 ## 10. OLED
 
-Imagem com todas as telas: [docs/telas_oled.png](docs/telas_oled.png).
+Imagem com todas as telas: [docs/telas_oled.png](docs/telas_oled.png). O estilo é de
+**fliperama**:
 
-- **Abertura:** a garra desce e pega o ursinho.
-- **Standby:** o ursinho muda de expressão, mostra a dificuldade, o recorde e os prêmios,
-  e o rodapé pisca "INSIRA FICHA".
+- **Desligada (DIP OFF):** a máquina vista de frente, com o letreiro "PELUCIA" e o vidro
+  apagados, "DIP OFF", o símbolo de power piscando devagar, e a temperatura e a umidade.
+- **Abertura:** uma ficha cai na fenda, a tela pisca e o letreiro acende com lâmpadas
+  correndo e "PRESS START".
+- **Standby (modo atração):** 4 cenas de ~3 s em sequência: o letreiro com lâmpadas
+  correndo, uma garra **DEMO** passeando sozinha sobre as pelúcias, **HIGH SCORE** com
+  troféu e brilhos, e "INSIRA FICHA" com a moeda pulando. O rodapé alterna a dica dos
+  botões com o nível atual.
+- **Menu de nível:** aparece por 4 s quando você aperta BT2. Mostra os 3 níveis em caixas
+  (a escolhida fica acesa), quantas pelúcias, o tempo e o papel do LED verde.
 - **Jogando (vista de cima):** campo 64×64 com as pelúcias (urso, coelho, gato), a mira
-  da garra e um **círculo do tamanho da margem**. No **difícil** as pelúcias ficam
-  escondidas e a pista é o LED verde. No turbo o círculo cresce. Uma linha pontilhada
-  mostra o eixo que o POT move. À direita ficam o cronômetro, a letra do nível, o eixo,
-  a margem (ou "RADAR:LED" no difícil) e o "sopre!/TURBO!".
+  da garra e um **círculo do tamanho da margem**. No **difícil** a pelúcia fica escondida
+  e a pista é o LED verde. Uma linha pontilhada mostra o eixo que o POT move. À direita
+  ficam o cronômetro, a letra do nível, o eixo (ou `>>`/`<<` se estiver travado), a
+  margem (ou "RADAR:LED" no difícil) e o **medidor de sopro** (ou "TURBO!").
 - **Garra (vista de lado):** trilho, carrinho, cabo, garra abrindo e fechando, monte de
   pelúcias, saída OUT, pelúcia presa, escorregando ou caindo na saída.
-- **Revelação:** o mesmo campo mostrando as pelúcias (urso, coelho, gato), um "X" onde a
-  garra desceu, a distância até a mais próxima, a margem e a pegada (vazio, raspão, firme).
-- **Resultado:** "PREMIO!" com pontos e "NOVO RECORDE!", ou "QUASE!"/"ERROU!" com o
-  motivo (escorregou, raspão, distância).
-- **Resfriando:** termômetro, temperatura estimada da bobina e barra até liberar.
+- **Revelação:** o mesmo campo mostrando as pelúcias, um "X" onde a garra desceu, a
+  distância, a margem e a pegada (vazio, raspão, firme).
+- **Prêmio:** confete caindo, a pelúcia ganha em tamanho grande pulando e os pontos
+  "contando" até o total, com "NOVO RECORDE!" piscando.
+- **Derrota:** a garra vazia balançando no cabo, com "QUASE!" ou "ERROU!" e o motivo.
+- **Resfriando:** a garra soltando vapor, a temperatura estimada da bobina e **quanto
+  falta para liberar**, calculado pela própria lei de Newton:
+  `t = ln((T − T_amb) / (42 − T_amb)) / 0,03`.
 - **Páginas:** Recordes (NVS), Sensores (DHT11, base do sopro, bobina, POT, motor, relé)
   e FreeRTOS (tasks, memória livre, tempo ligado, contadores da UART).
 
@@ -273,16 +317,19 @@ Desligando e ligando a placa, o recorde continua lá.
 
 ## 13. Roteiro de demonstração (banca)
 
-1. Ligue com a DIP em OFF: o ursinho dorme. Passe a DIP para ON: som de ligar e standby.
-2. BT2 algumas vezes: o LED troca de cor e o OLED mostra o nível e quantas pelúcias.
+Antes de tudo, ligue **USB e fonte** (sem a fonte não há relé, buzzer nem J5).
+1. Ligue com a DIP em OFF: o fliperama apagado. Passe a DIP para ON: som de ligar e o
+   modo atração.
+2. BT2 algumas vezes: o LED troca de cor e aparece o menu de nível.
 3. BT1 (ficha) no NORMAL: mostre o campo com as pelúcias, mova o POT, troque o eixo com
-   BT1 e mostre o círculo da margem.
-4. **Sopre no DHT11:** "SOPRO! GARRA TURBO", o círculo cresce e o LED verde acende.
+   BT1 e mostre a trava (`>>`) até o POT encontrar a garra.
+4. **Sopre no DHT11:** o medidor enche, aparece "SOPRO! GARRA TURBO", o círculo cresce e
+   o LED verde acende.
 5. BT2: garra desce, relé estala ao fechar, motor gira, pelúcia escorrega ou sai no OUT.
 6. Mostre a revelação, o resultado e o recorde. Segure BT1 para ver as páginas (NVS e
    Sensores).
-7. Jogue uma no DIFÍCIL: as pelúcias somem e o LED verde vira radar (pisca mais rápido
-   perto delas). Depois da descida, a revelação mostra onde estavam.
+7. Jogue uma no DIFÍCIL: a pelúcia some e o LED verde vira radar do eixo ativo. Acerte o
+   X até o LED ficar fixo, troque para o Y e repita. A revelação mostra onde ela estava.
 8. Jogue 3 vezes rápido: aparece "GARRA ESFRIANDO" (proteção térmica estimada).
 9. Durante a partida, passe a DIP para OFF: motor e relé param na hora e a tabela de
    tasks mostra `task_atuadores SUSPENSA`.
@@ -298,7 +345,9 @@ Desligando e ligando a placa, o recorde continua lá.
   O valor do PWM também aparece na página Sensores e na telemetria do J4.
 - **A temperatura da bobina é estimada,** não medida. O "~" no OLED indica isso.
 - **Detecção de sopro depende do DHT11,** que é lento (1 leitura por segundo, resolução
-  de 1 %). Por isso o turbo pode aparecer 1 a 2 s depois do sopro.
-- **Buzzer e J5 precisam da fonte da placa;** pelo USB o resto funciona normalmente.
+  de 1 % e 1 °C) e satura acima de ~90 % de umidade. Por isso o turbo pode aparecer 1 a
+  2 s depois do sopro, e com o sensor molhado é preciso esperar secar.
+- **Relé, buzzer e J5 precisam da fonte da placa** (12 V e 5 V vêm dela); pelo USB o
+  resto funciona normalmente. A fonte não alimenta o ESP32: use USB e fonte juntos.
 - O DHT11 é lido por bit-bang com seção crítica de ~5 ms (o mesmo driver do bebedouro).
   O periférico RMT seria a evolução natural.

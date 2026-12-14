@@ -219,3 +219,106 @@ static const uint8_t bmp_raio[]   = { 0x18, 0x30, 0x60, 0xFC, 0x18, 0x30, 0x60, 
 void icone_vento(int x, int y)  { oled_bitmap(x, y, bmp_vento, 7, 8, true); }
 void icone_trofeu(int x, int y) { oled_bitmap(x, y, bmp_trofeu, 7, 8, true); }
 void icone_raio(int x, int y)   { oled_bitmap(x, y, bmp_raio, 6, 8, true); }
+
+// ---------------- peças do "fliperama" ----------------
+
+// Bitmap ampliado: cada pixel vira um quadrado escala x escala
+static void bitmap_escala(int x, int y, const uint8_t *bmp, int largura, int altura, int escala){
+    int bytes_linha = (largura + 7) / 8;
+    for (int j = 0; j < altura; j++) {
+        for (int i = 0; i < largura; i++) {
+            if (bmp[j * bytes_linha + i / 8] & (0x80 >> (i % 8))) {
+                oled_retangulo_cheio(x + i * escala, y + j * escala, escala, escala, true);
+            }
+        }
+    }
+}
+
+void desenho_pelucia_grande(int cx, int cy, tipo_pelucia_t tipo, int escala){
+    bitmap_escala(cx - 4 * escala, cy - 4 * escala, bmp_pelucias[tipo % PELUCIA_TIPOS], 8, 8, escala);
+}
+
+void desenho_trofeu_grande(int x, int y){
+    bitmap_escala(x, y, bmp_trofeu, 7, 8, 3);
+}
+
+void desenho_moeda(int cx, int cy, int r){
+    oled_circulo_cheio(cx, cy, r, false);
+    oled_circulo(cx, cy, r, true);
+    if (r >= 4) oled_circulo(cx, cy, r - 2, true);
+    oled_linha_v(cx, cy - r / 2, r, true);              // o "1" da ficha
+}
+
+void desenho_power(int cx, int cy, int r){
+    arco(cx, cy, (float)r, -60, 240, true);              // círculo aberto em cima
+    oled_linha_v(cx, cy - r - 1, r + 1, true);           // tracinho
+}
+
+// Lâmpadas em volta de um retângulo: a cada quadro a luz "corre" uma posição
+void desenho_lampadas(int x, int y, int largura, int altura, uint32_t quadro){
+    int perimetro = 2 * (largura + altura), passo = 6, n = 0;
+    for (int p = 0; p < perimetro; p += passo, n++) {
+        int px, py;
+        if (p < largura)                       { px = x + p;                         py = y; }
+        else if (p < largura + altura)         { px = x + largura - 1;               py = y + (p - largura); }
+        else if (p < 2 * largura + altura)     { px = x + largura - 1 - (p - largura - altura); py = y + altura - 1; }
+        else                                   { px = x;                             py = y + altura - 1 - (p - 2 * largura - altura); }
+        if ((n + (int)quadro) % 3 == 0) oled_retangulo_cheio(px - 1, py - 1, 3, 3, true);
+        else                           oled_pixel(px, py, true);
+    }
+}
+
+// Máquina de pelúcia vista de frente (x, y = canto do letreiro). acesa = vidro com pelúcias.
+void desenho_maquina_frente(int x, int y, bool acesa, uint32_t quadro){
+    // letreiro
+    oled_retangulo(x - 2, y, 48, 11, true);
+    oled_texto(x + 1, y + 2, "PELUCIA", 1, true);
+    if (!acesa) {                                         // letreiro apagado: só o contorno
+        for (int yy = y + 2; yy < y + 9; yy++)
+            for (int xx = x + 1; xx < x + 44; xx++)
+                if ((xx + yy) % 2) oled_pixel(xx, yy, false);
+    }
+    // corpo e vidro
+    oled_retangulo(x - 2, y + 11, 48, 42, true);
+    oled_retangulo(x + 2, y + 14, 40, 24, true);
+    oled_linha_h(x + 3, y + 16, 38, true);                // trilho
+    oled_linha_v(x + 22, y + 17, 7, true);                // cabo parado
+    desenho_garra_lado(x + 22, y + 23, 30);
+    desenho_pelucia_mini(x + 9, y + 33, PELUCIA_URSO, true);
+    desenho_pelucia_mini(x + 35, y + 33, PELUCIA_GATO, true);
+    if (!acesa) {                                         // vidro escuro: apaga metade dos pixels
+        for (int yy = y + 15; yy < y + 37; yy++)
+            for (int xx = x + 3; xx < x + 41; xx++)
+                if ((xx + yy) % 2) oled_pixel(xx, yy, false);
+    }
+    // painel: botões, saída de prêmios e fenda da ficha
+    oled_circulo(x + 8, y + 44, 2, true);
+    oled_circulo(x + 16, y + 44, 2, true);
+    oled_retangulo(x + 27, y + 41, 12, 8, true);          // saída
+    oled_linha_v(x + 42, y + 41, 6, true);                // fenda da ficha
+    (void)quadro;
+}
+
+// Fumaça/vapor subindo a partir de (x, y): três fios ondulando
+void desenho_vapor(int x, int y, uint32_t quadro){
+    for (int fio = 0; fio < 3; fio++) {
+        for (int k = 0; k < 14; k++) {
+            int yy = y - k;
+            float fase = (k + (int)quadro + fio * 5) * 0.6f;
+            int xx = x + fio * 6 + (int)lroundf(2.0f * sinf(fase));
+            if ((k + (int)quadro) % 5 != 0) oled_pixel(xx, yy, true);
+        }
+    }
+}
+
+// Confete caindo na tela inteira (posições pseudoaleatórias fixas, deslocadas pelo quadro)
+void desenho_confete(uint32_t quadro){
+    for (int i = 0; i < 26; i++) {
+        uint32_t semente = (uint32_t)i * 2654435761u;
+        int x  = (int)(semente % 128);
+        int v  = 1 + (int)((semente >> 8) % 3);           // velocidade
+        int y  = (int)((semente >> 16) % 64 + quadro * v) % 72 - 4;
+        if ((i + (int)quadro / 2) % 2) oled_pixel(x, y, true), oled_pixel(x + 1, y + 1, true);
+        else                           oled_linha_h(x, y, 2, true);
+    }
+}

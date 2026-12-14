@@ -50,14 +50,16 @@ void jogo_sortear_pelucias(pelucia_t *pelucias, int qtd, gerador_aleatorio_t ale
     }
 }
 
-int jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, float *distancia)
+int jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, bool por_eixo,
+                    float *distancia)
 {
     int melhor = -1;
     float menor = 1e9f;
     for (int i = 0; i < qtd; i++) {
         float dx = x - pelucias[i].x;
         float dy = y - pelucias[i].y;
-        float d = sqrtf(dx * dx + dy * dy);    // distância em linha reta (Pitágoras)
+        float d = por_eixo ? fmaxf(fabsf(dx), fabsf(dy))   // pior eixo (original)
+                           : sqrtf(dx * dx + dy * dy);     // linha reta (Pitágoras)
         if (d < menor) {
             menor = d;
             melhor = i;

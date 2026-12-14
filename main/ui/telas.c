@@ -2,10 +2,18 @@
  * telas.c - uma função por tela do OLED 128x64. Recebem uma CÓPIA da struct
  * (feita pela task_display com o mutex), então desenham sem segurar o mutex.
  *
- * Gabarito das telas "de menu" (o mesmo do bebedouro e da cafeteira):
- *   y  0..8   BARRA DO TOPO   título à esquerda; temperatura ambiente à direita
- *   y 11..52  CONTEÚDO        ursinho com raio 12 na coluna da esquerda
- *   y 56..63  RODAPÉ          dica dos botões; avisos rápidos aparecem aqui, invertidos
+ * Estilo "fliperama":
+ *   DESLIGADA  a máquina vista de frente com o letreiro e o vidro apagados + power piscando
+ *   ABERTURA   uma ficha cai na fenda, a tela pisca e o letreiro acende ("PRESS START")
+ *   STANDBY    "modo atração" com 4 cenas de ~3 s: letreiro com lâmpadas correndo,
+ *              garra DEMO passeando, HIGH SCORE e "INSIRA FICHA" com a moeda pulando.
+ *              Ao apertar BT2 aparece o menu de nível por 4 s.
+ *   RESULTADO  prêmio: confete, pelúcia grande pulando e pontos contando;
+ *              derrota: garra vazia balançando no cabo
+ *   RESFRIANDO garra soltando vapor e quanto falta para liberar
+ *
+ * Telas de texto (menu, páginas) usam a barra do topo (y 0..9) e o rodapé (y 54..63),
+ * onde os avisos rápidos aparecem invertidos.
  *
  * As telas do JOGO usam a tela inteira:
  *   JOGANDO  vista de CIMA: campo 64x64 à esquerda com as pelúcias (no DIFÍCIL ficam
@@ -16,6 +24,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_system.h"
@@ -84,73 +93,136 @@ static void texto_invertido(int x, int y, const char *texto){
 }
 
 // ---------------- abertura ----------------
-
+// Uma ficha cai na fenda, a tela pisca e o letreiro acende com "PRESS START"
 void tela_abertura(uint32_t quadro){
-    // A garra desce, fecha no ursinho e sobe com ele
     int q = (int)quadro;
-    int y_garra, abertura;
-    bool levando;
-    if (q < 12)      { y_garra = 2 + q * 18 / 12; abertura = 100; levando = false; }
-    else if (q < 16) { y_garra = 20; abertura = 100 - (q - 12) * 33; levando = q >= 15; }
-    else             { y_garra = 20 - (q - 16) * 18 / 13; abertura = 0; levando = true; }
-    y_garra = limitar(y_garra, 2, 20);
-
-    oled_linha_h(0, 0, OLED_LARGURA, true);
-    oled_linha_v(64, 1, y_garra - 1, true);
-    desenho_garra_lado(64, y_garra, abertura);
-    int y_urso = levando ? y_garra + 16 : 36;
-    desenho_pelucia_mini(64, y_urso, PELUCIA_URSO, true);
-
-    oled_texto_centralizado(38, "PELUCIA", 2, true);
-    oled_texto_centralizado(57, "FreeRTOS + ESP32", 1, true);
+    if (q < 12) {
+        int y_moeda = -8 + q * 4;
+        if (y_moeda < 34) desenho_moeda(64, y_moeda, 7);
+        oled_retangulo_cheio(48, 34, 33, 16, false);
+        oled_retangulo(48, 34, 33, 16, true);              // moedeiro
+        oled_retangulo_cheio(63, 37, 3, 10, true);         // fenda
+        oled_texto_centralizado(56, "INSIRA FICHA", 1, true);
+        return;
+    }
+    if (q == 12 || q == 14) {                               // "flash" de quando a ficha entra
+        oled_retangulo_cheio(0, 0, OLED_LARGURA, OLED_ALTURA, true);
+        return;
+    }
+    desenho_lampadas(0, 0, OLED_LARGURA, 42, quadro);
+    oled_texto_centralizado(10, "PELUCIA", 2, true);
+    oled_texto_centralizado(29, "RTOS", 1, true);
+    if ((q / 3) % 2) oled_texto_centralizado(46, "PRESS START", 1, true);
+    oled_texto_centralizado(56, "FreeRTOS + ESP32", 1, true);
 }
 
-// ---------------- desligado ----------------
+// ---------------- desligada: o fliperama apagado ----------------
 
 static void tela_desligado(const dados_compartilhados_t *s, uint32_t quadro){
-    char txt[40];
-    topo(s, "DESLIGADA", NULL);
-    desenho_urso(64, 32, CARA_RAIO, CARA_DORMINDO, quadro);
-    desenho_zzz(80, 18, quadro);
-    if (s->dht_valido) snprintf(txt, sizeof(txt), "amb %d" OLED_GRAU "C  %d%% UR", s->temp_ambiente_c, s->umidade_pct);
-    else               snprintf(txt, sizeof(txt), "DHT11 sem leitura");
-    oled_texto_centralizado(linha_y(4) - 1, txt, 1, true);
-    rodape(s, "Chave DIP: ligar");
+    char txt[16];
+    desenho_maquina_frente(42, 5, false, quadro);
+    oled_texto(4, 14, "DIP", 1, true);
+    oled_texto(2, 24, "OFF", 2, true);
+    if ((quadro / 8) % 3 != 0) desenho_power(112, 20, 7);     // power piscando devagar
+    if (s->dht_valido) {
+        snprintf(txt, sizeof(txt), "%d" OLED_GRAU "C", s->temp_ambiente_c);
+        oled_texto(OLED_LARGURA - oled_texto_largura(txt, 1), 40, txt, 1, true);
+        snprintf(txt, sizeof(txt), "%d%%", s->umidade_pct);
+        oled_texto(OLED_LARGURA - oled_texto_largura(txt, 1), 50, txt, 1, true);
+    }
+    if (tem_aviso(s)) faixa_aviso(s);
 }
 
-// ---------------- standby ("insira a ficha") ----------------
+// ---------------- standby: menu de nível (aparece ao apertar BT2) ----------------
+
+static void tela_menu_nivel(const dados_compartilhados_t *s){
+    char txt[32];
+    topo(s, "ESCOLHA O NIVEL", NULL);
+    static const char *nomes[DIF_QTD] = { "FACIL", "NORMAL", "DIFIC" };
+    for (int d = 0; d < DIF_QTD; d++) {
+        int x = 2 + d * 42, y = 12;
+        bool sel = (int)s->dificuldade == d;
+        if (sel) oled_retangulo_cheio(x, y, 40, 21, true);
+        else     oled_retangulo(x, y, 40, 21, true);
+        oled_texto(x + (40 - oled_texto_largura(nomes[d], 1)) / 2, y + 3, nomes[d], 1, !sel);
+        for (int b = 0; b <= d; b++) {                     // "força" do nível em barrinhas
+            oled_retangulo_cheio(x + 12 + b * 6, y + 17 - (b + 1) * 2, 4, (b + 1) * 2, !sel);
+        }
+    }
+    dificuldade_t d = s->dificuldade;
+    int qtd = jogo_qtd_pelucias(d);
+    snprintf(txt, sizeof(txt), "%d %s  %ds", qtd,
+             jogo_pelucias_escondidas(d) ? "escondida" : "visiveis", jogo_tempo_partida_s(d));
+    oled_texto(2, 36, txt, 1, true);
+    oled_texto(2, 45, jogo_pelucias_escondidas(d) ? "LED verde = RADAR" : "LED verde = TURBO", 1, true);
+    rodape(s, "BT1 ficha  BT2 nivel");
+}
+
+// ---------------- standby: "modo atração" de fliperama (4 cenas de ~3 s) ----------------
+
+static void cena_letreiro(uint32_t quadro){
+    desenho_lampadas(0, 0, OLED_LARGURA, 50, quadro);
+    oled_texto_centralizado(12, "PELUCIA", 2, true);
+    oled_texto_centralizado(32, "a maquina de garra", 1, true);
+}
+
+static void cena_demo(uint32_t quadro){
+    static const struct { int x, y; tipo_pelucia_t t; } monte[] = {
+        { 20, 14, PELUCIA_URSO }, { 52, 36, PELUCIA_COELHO }, { 86, 18, PELUCIA_GATO },
+        { 108, 38, PELUCIA_URSO }, { 36, 40, PELUCIA_GATO },
+    };
+    oled_retangulo(0, 0, OLED_LARGURA, 51, true);
+    for (size_t i = 0; i < sizeof(monte) / sizeof(monte[0]); i++) {
+        desenho_pelucia_mini(monte[i].x, monte[i].y, monte[i].t, true);
+    }
+    float t = (float)quadro;
+    int cx = 64 + (int)(50.0f * sinf(t * 0.07f));        // garra passeando sozinha
+    int cy = 25 + (int)(17.0f * sinf(t * 0.11f));
+    desenho_garra_topo(cx, cy, 6, quadro);
+    texto_invertido(OLED_LARGURA - 26, 2, "DEMO");
+}
+
+static void cena_recorde(const dados_compartilhados_t *s, uint32_t quadro){
+    char txt[40];
+    desenho_trofeu_grande(8, 10);
+    for (int i = 0; i < 4; i++) {                         // brilhos em volta do troféu
+        int fase = ((int)quadro + i * 3) % 12;
+        if (fase < 4) {
+            int x = i % 2 ? 32 : 4, y = i < 2 ? 8 : 34;
+            oled_linha_h(x - fase / 2, y, fase + 1, true);
+            oled_linha_v(x, y - fase / 2, fase + 1, true);
+        }
+    }
+    oled_texto(40, 6, "HIGH SCORE", 1, true);
+    snprintf(txt, sizeof(txt), "%lu", (unsigned long)s->recordes.melhor_pontos);
+    oled_texto(40, 18, txt, 2, true);
+    snprintf(txt, sizeof(txt), "premios %lu/%lu", (unsigned long)s->recordes.premios,
+             (unsigned long)s->recordes.partidas);
+    oled_texto(40, 40, txt, 1, true);
+}
+
+static void cena_ficha(uint32_t quadro){
+    int pulo = (int)(10.0f * fabsf(sinf((float)quadro * 0.25f)));
+    desenho_moeda(20, 36 - pulo, 9);
+    oled_linha_h(6, 47, 28, true);                        // "chão" da moeda
+    if ((quadro / 4) % 2) {
+        oled_texto(44, 8, "INSIRA", 2, true);
+        oled_texto(50, 28, "FICHA", 2, true);
+    }
+}
 
 static void tela_standby(const dados_compartilhados_t *s, uint32_t quadro){
-    char txt[40];
-    topo(s, "PELUCIA RTOS", NULL);
-
-    // Ursinho chamando o jogador: pisca, sorri, fica apaixonado...
-    static const expressao_t humor[] = { CARA_FELIZ, CARA_PISCANDO, CARA_SORRISAO, CARA_APAIXONADA };
-    desenho_urso(CARA_X, CARA_Y + 2, CARA_RAIO, humor[(quadro / 30) % 4], quadro);
-
-    // Dificuldade com setas (BT2 troca)
-    oled_texto(COLUNA_TEXTO_X, linha_y(0), "Nivel:", 1, true);
-    snprintf(txt, sizeof(txt), "<%s>", jogo_nome_dificuldade(s->dificuldade));
-    int largura = oled_texto_largura(txt, 1);
-    texto_invertido(OLED_LARGURA - largura - 1, linha_y(0), txt);
-
-    // Quantas pelúcias e se estão escondidas (DIFÍCIL)
-    snprintf(txt, sizeof(txt), "%d %s", jogo_qtd_pelucias(s->dificuldade),
-             jogo_pelucias_escondidas(s->dificuldade) ? "escondidas" : "pelucias");
-    oled_texto(COLUNA_TEXTO_X, linha_y(1) + 1, txt, 1, true);
-
-    icone_trofeu(COLUNA_TEXTO_X, linha_y(2) + 2);
-    snprintf(txt, sizeof(txt), "Recorde %lu", (unsigned long)s->recordes.melhor_pontos);
-    oled_texto(COLUNA_TEXTO_X + 10, linha_y(2) + 2, txt, 1, true);
-
-    icone_coracao(COLUNA_TEXTO_X, linha_y(3) + 4);
-    snprintf(txt, sizeof(txt), "Premios %lu/%lu", (unsigned long)s->recordes.premios,
-             (unsigned long)s->recordes.partidas);
-    oled_texto(COLUNA_TEXTO_X + 10, linha_y(3) + 3, txt, 1, true);
-
-    // "INSIRA A FICHA" piscando no rodapé, alternando com a dica dos botões
-    if (tem_aviso(s)) faixa_aviso(s);
-    else rodape(s, (quadro / 8) % 2 ? "BT1 ficha  BT2 nivel" : "  >> INSIRA FICHA <<");
+    if (agora_ms() < s->menu_ate_ms) {
+        tela_menu_nivel(s);
+        return;
+    }
+    switch ((quadro / 38) % 4) {
+    case 0:  cena_letreiro(quadro); break;
+    case 1:  cena_demo(quadro); break;
+    case 2:  cena_recorde(s, quadro); break;
+    default: cena_ficha(quadro); break;
+    }
+    rodape(s, (quadro / 10) % 2 ? "BT1 ficha  BT2 nivel" : jogo_nome_dificuldade(s->dificuldade));
 }
 
 // ---------------- jogando (vista de cima) ----------------
@@ -204,8 +276,13 @@ static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
 
     // Eixo que o POT move agora (BT1 troca)
     texto_invertido(PAINEL_X + 1, 26, s->eixo_y ? "EIXO Y" : "EIXO X");
-    snprintf(txt, sizeof(txt), "%d", (int)(s->eixo_y ? s->garra_y : s->garra_x));
-    oled_texto(OLED_LARGURA - oled_texto_largura(txt, 1), 26, txt, 1, true);
+    if (s->eixo_travado) {
+        // Eixo travado: seta piscando mostra para que lado girar o POT até "encontrar" a garra
+        if ((quadro / 3) % 2) oled_texto(OLED_LARGURA - 12, 26, s->trava_dir > 0 ? ">>" : "<<", 1, true);
+    } else {
+        snprintf(txt, sizeof(txt), "%d", (int)(s->eixo_y ? s->garra_y : s->garra_x));
+        oled_texto(OLED_LARGURA - oled_texto_largura(txt, 1), 26, txt, 1, true);
+    }
 
     // DIFÍCIL: o radar é SÓ o LED verde (o OLED não entrega a distância)
     // FÁCIL/NORMAL: mostra a margem de pegada (o tamanho do círculo)
@@ -220,9 +297,10 @@ static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
     if (s->turbo) {
         icone_raio(PAINEL_X, 48);
         texto_invertido(PAINEL_X + 9, 48, "TURBO!");
-    } else if ((quadro / 10) % 2) {
+    } else {
+        // Medidor de sopro: enche conforme a umidade/temperatura sobe (cheio = turbo)
         icone_vento(PAINEL_X, 48);
-        oled_texto(PAINEL_X + 9, 48, "sopre!", 1, true);
+        desenho_barra(PAINEL_X + 9, 49, OLED_LARGURA - PAINEL_X - 9, 7, s->forca_sopro_pct);
     }
 
     if (tem_aviso(s)) faixa_aviso(s);
@@ -321,16 +399,25 @@ static void tela_revelacao(const dados_compartilhados_t *s, uint32_t quadro){
 // ---------------- resultado ----------------
 
 static void tela_resultado(const dados_compartilhados_t *s, uint32_t quadro){
-    if (agora_ms() - s->estado_desde_ms < REVELACAO_MS) {
+    char txt[32];
+    int64_t t = agora_ms() - s->estado_desde_ms;
+    if (t < REVELACAO_MS) {
         tela_revelacao(s, quadro);
         return;
     }
-    char txt[32];
+    t -= REVELACAO_MS;
     if (s->ganhou) {
-        desenho_urso(18, 34, 13, (quadro / 6) % 2 ? CARA_SORRISAO : CARA_APAIXONADA, quadro);
-        oled_texto(40, 6, "PREMIO!", 2, true);
-        snprintf(txt, sizeof(txt), "+%lu pontos", (unsigned long)s->pontos);
-        oled_texto(40, 26, txt, 1, true);
+        // Confete na tela toda, pelúcia grande pulando e pontos "contando"
+        desenho_confete(quadro);
+        oled_retangulo_cheio(38, 2, OLED_LARGURA - 38, 50, false);
+        oled_retangulo_cheio(0, RODAPE_LINHA_Y - 1, OLED_LARGURA, OLED_ALTURA, false);
+        int pulo = (int)(4.0f * fabsf(sinf((float)quadro * 0.4f)));
+        oled_retangulo_cheio(4, 14 - pulo, 28, 28, false);
+        desenho_pelucia_grande(18, 28 - pulo, tipo_pega(s), 3);
+        oled_texto(40, 4, "PREMIO!", 2, true);
+        uint32_t mostrados = t >= 800 ? s->pontos : (uint32_t)(s->pontos * t / 800);
+        snprintf(txt, sizeof(txt), "+%lu pontos", (unsigned long)mostrados);
+        oled_texto(40, 24, txt, 1, true);
         if (s->novo_recorde) {
             if ((quadro / 4) % 2) texto_invertido(40, 36, "NOVO RECORDE!");
         } else {
@@ -339,16 +426,20 @@ static void tela_resultado(const dados_compartilhados_t *s, uint32_t quadro){
             oled_texto(50, 36, txt, 1, true);
         }
     } else {
+        // Garra vazia balançando no cabo
+        float ang = 0.35f * sinf((float)quadro * 0.3f);
+        int ex = 18 + (int)(22.0f * sinf(ang)), ey = 2 + (int)(22.0f * cosf(ang));
+        oled_linha(18, 0, ex, ey, true);
+        desenho_garra_lado(ex, ey, 70);
         bool quase = s->pegada != PEGADA_ERROU;
-        desenho_urso(18, 34, 13, quase ? CARA_SURPRESA : CARA_TRISTE, quadro);
-        oled_texto(40, 6, quase ? "QUASE!" : "ERROU!", 2, true);
-        oled_texto(40, 26, s->escorregou ? "Escorregou..." : "Garra vazia", 1, true);
+        oled_texto(40, 4, quase ? "QUASE!" : "ERROU!", 2, true);
+        oled_texto(40, 24, s->escorregou ? "Escorregou..." : "Garra vazia", 1, true);
         snprintf(txt, sizeof(txt), "dist %.0f > %.0f", s->distancia, jogo_margem(s->dificuldade, s->turbo));
-        if (s->pegada == PEGADA_ERROU) oled_texto(40, 36, txt, 1, true);
-        else oled_texto(40, 36, s->pegada == PEGADA_FIRME ? "pegada firme" : "de raspao", 1, true);
+        if (s->pegada == PEGADA_ERROU) oled_texto(40, 34, txt, 1, true);
+        else oled_texto(40, 34, s->pegada == PEGADA_FIRME ? "pegada firme" : "de raspao", 1, true);
     }
-    if (s->tempo_esgotou) oled_texto(40, 46, "(tempo esgotou)", 1, true);
-    else if (s->turbo)    oled_texto(40, 46, "(com turbo)", 1, true);
+    if (s->tempo_esgotou) oled_texto(40, 45, "(tempo esgotou)", 1, true);
+    else if (s->turbo)    oled_texto(40, 45, "(com turbo)", 1, true);
     rodape(s, "BT1/BT2: continuar");
 }
 
@@ -357,16 +448,26 @@ static void tela_resultado(const dados_compartilhados_t *s, uint32_t quadro){
 static void tela_resfriando(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[32];
     topo(s, "GARRA ESFRIANDO", NULL);
-    int pct = (int)((s->bobina_c - TEMP_PADRAO_C) * 100 / (BOBINA_QUENTE_C + 10 - TEMP_PADRAO_C));
-    desenho_termometro(4, CONTEUDO_Y + 1, 40, pct);
-    desenho_carinha(30, 30, 9, CARA_CONCENTRADA, quadro);
+
+    // Garra parada soltando vapor
+    oled_linha_v(30, TOPO_LINHA_Y + 1, 23, true);
+    desenho_garra_lado(30, 33, 20);
+    desenho_vapor(6, 50, quadro);                       // vapor subindo da garra quente
 
     snprintf(txt, sizeof(txt), "~%.0f" OLED_GRAU "C", s->bobina_c);
-    oled_texto(44, CONTEUDO_Y + 2, txt, 2, true);
-    snprintf(txt, sizeof(txt), "libera <%.0f" OLED_GRAU "C", (double)BOBINA_FRIA_C);
-    oled_texto(44, CONTEUDO_Y + 20, txt, 1, true);
-    int falta = (int)((BOBINA_QUENTE_C - s->bobina_c) * 100 / (BOBINA_QUENTE_C - BOBINA_FRIA_C));
-    desenho_barra(44, CONTEUDO_Y + 30, OLED_LARGURA - 44, 7, falta);
+    oled_texto(44, 13, txt, 2, true);
+
+    // Quanto falta: T(t) = Ta + (T0 - Ta) e^(-k t)  =>  t = ln((T0 - Ta)/(Tf - Ta)) / k
+    float amb = (float)s->temp_ambiente_c;
+    if (s->bobina_c > BOBINA_FRIA_C && BOBINA_FRIA_C > amb) {
+        int falta = (int)(logf((s->bobina_c - amb) / (BOBINA_FRIA_C - amb)) / BOBINA_RESFRIA_POR_S + 0.5f);
+        snprintf(txt, sizeof(txt), "libera em ~%ds", falta);
+    } else {
+        snprintf(txt, sizeof(txt), "libera <%.0f" OLED_GRAU "C", (double)BOBINA_FRIA_C);
+    }
+    oled_texto(44, 32, txt, 1, true);
+    int pct = (int)((BOBINA_QUENTE_C - s->bobina_c) * 100 / (BOBINA_QUENTE_C - BOBINA_FRIA_C));
+    desenho_barra(44, 42, OLED_LARGURA - 44, 7, pct);
     rodape(s, "BT2 troca nivel");
 }
 

@@ -77,7 +77,10 @@ typedef struct {
     int      temperatura_c;
     int      umidade_pct;
     float    umidade_base;          // média lenta da umidade (sem sopro)
-    bool     sopro;                 // umidade >= base + SOPRO_LIMIAR_UR
+    float    temperatura_base;      // média lenta da temperatura (sem sopro)
+    float    limiar_ur;             // limiar de nível em uso (diminui em sala úmida)
+    bool     sopro;                 // algum dos 3 sinais de sopro
+    int      forca_sopro_pct;       // 0..100: quão perto de ativar (medidor no OLED)
     uint32_t falhas;
 } leitura_dht_t;
 
@@ -119,13 +122,17 @@ typedef struct {
     int64_t          pagina_desde_ms;
     dificuldade_t    dificuldade;
     bool             eixo_y;              // false = movendo X, true = movendo Y
+    bool             eixo_travado;        // trocou de eixo: espera o POT "encontrar" a garra
+    int              trava_dir;           // +1 = girar o POT para aumentar, -1 = diminuir
+    int64_t          menu_ate_ms;         // standby: mostra o menu de nível até este instante
     float            garra_x, garra_y;    // posição da garra (0..100)
     float            garra_vel;           // velocidade atual do carrinho (unidades/s)
     int              altura_pct;          // 0 = lá em cima, 100 = no fundo (animação)
     pelucia_t        pelucias[PELUCIAS_MAX];
     int              qtd_pelucias;
     int              mais_perto;          // índice da pelúcia mais próxima
-    float            distancia;           // até a pelúcia mais próxima
+    float            distancia;           // até a pelúcia mais próxima (regra da pegada)
+    float            distancia_radar;     // o que o LED radar mostra (difícil: só o eixo ativo)
     int              tempo_restante_s;
     int64_t          inicio_partida_ms;
     bool             turbo;               // soprou no DHT11 nesta partida
@@ -145,7 +152,9 @@ typedef struct {
     int              temp_ambiente_c;
     int              umidade_pct;
     float            umidade_base;
+    float            limiar_ur;
     bool             sopro;
+    int              forca_sopro_pct;
     uint32_t         dht_falhas;
 
     // ===== task_entradas =====

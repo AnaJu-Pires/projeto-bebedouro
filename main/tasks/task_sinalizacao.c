@@ -9,8 +9,8 @@
  *   STANDBY    acende só o LED da dificuldade: verde = fácil, azul = normal, vermelho = difícil
  *   JOGANDO    vermelho = movendo eixo X, azul = movendo eixo Y (igual ao original)
  *              verde, FÁCIL/NORMAL: aceso = GARRA TURBO ativa
- *              verde, DIFÍCIL: RADAR, pisca mais rápido perto da pelúcia, aceso fixo dentro
- *              da margem (no turbo o radar fica "nervoso": pisca no dobro da velocidade)
+ *              verde, DIFÍCIL: RADAR do eixo que está sendo movido (como no original): pisca
+ *              mais rápido perto da pelúcia, aceso fixo quando aquele eixo está na margem (no turbo o radar fica "nervoso": pisca no dobro da velocidade)
  *   GARRA      descendo/subindo: corrida de LEDs | fechando: todos acesos
  *   RESULTADO  prêmio: festa (todos piscando) | derrota: vermelho piscando devagar
  *   RESFRIANDO vermelho "respirando" (bobina quente)
@@ -127,10 +127,10 @@ static void atualizar_leds(const dados_compartilhados_t *s, int64_t agora, bool 
         }
         // DIFÍCIL: radar no LED verde (igual ao original: map(distancia) -> velocidade do pisca)
         float margem = jogo_margem(s->dificuldade, s->turbo);
-        if (s->distancia <= margem) {
+        if (s->distancia_radar <= margem) {
             *radar = true;
         } else {
-            uint32_t meio = jogo_radar_meio_periodo_ms(s->distancia);
+            uint32_t meio = jogo_radar_meio_periodo_ms(s->distancia_radar);
             if (s->turbo) meio /= 2;
             if (agora - *radar_ms >= meio) {
                 *radar_ms = agora;
