@@ -137,19 +137,28 @@ pode ser explicada sozinha, separada da parte de tempo real.
 
 ## 5. As 7 tasks (agrupadas por funcionalidade)
 
-| Task | Grupo | Prio | Período | O que faz |
-|---|---|---|---|---|
-| `task_entradas` | ENTRADAS | 4 | 10 ms | BT1, BT2 e DIP com filtro de contagem (clique e pressão longa); POT a cada 50 ms (16 amostras ordenadas, sem as pontas) |
-| `task_jogo` | DECISÃO | 3 | 20 ms ou evento | máquina de estados, física da garra, relógio, fases da garra, pontos, NVS |
-| `task_ambiente` | SENSOR | 3 | 1 s | DHT11: temperatura, umidade, base da umidade e detecção de sopro |
-| `task_atuadores` | POTÊNCIA | 2 | 20 ms | rampa do PWM do motor, relé da garra e limite de uso da garra (janela de 60 s) |
-| `task_sinalizacao` | FEEDBACK | 2 | 10 ms | padrões dos 3 LEDs e sequenciador do buzzer (sem delay bloqueante) |
-| `task_display` | INTERFACE | 1 | ~80 ms ou semáforo | desenha as telas no OLED |
-| `task_comunicacao` | COMUNICAÇÃO | 1 | 50 ms | comandos e telemetria no J4, linha de estado e tabela de tasks no USB |
+| Task | Grupo | Prio | Núcleo | Período | O que faz |
+|---|---|---|---|---|---|
+| `task_entradas` | ENTRADAS | 4 | 1 | 10 ms | BT1, BT2 e DIP com filtro de contagem (clique e pressão longa); POT a cada 50 ms (16 amostras ordenadas, sem as pontas) |
+| `task_jogo` | DECISÃO | 3 | 1 | 20 ms ou evento | máquina de estados, física da garra, relógio, fases da garra, pontos, NVS |
+| `task_ambiente` | SENSOR | 3 | 1 | 1 s | DHT11: temperatura, umidade, base da umidade e detecção de sopro |
+| `task_atuadores` | POTÊNCIA | 2 | 1 | 20 ms | rampa do PWM do motor, relé da garra e limite de uso da garra (janela de 60 s) |
+| `task_sinalizacao` | FEEDBACK | 2 | 1 | 10 ms | padrões dos 3 LEDs e sequenciador do buzzer (sem delay bloqueante) |
+| `task_display` | INTERFACE | 1 | 0 | ~80 ms ou semáforo | desenha as telas no OLED |
+| `task_comunicacao` | COMUNICAÇÃO | 1 | 0 | 50 ms | comandos e telemetria no J4, linha de estado e tabela de tasks no USB |
 
 **Por que essas prioridades:** entradas são as mais altas para nenhum clique se perder.
 Decisão e sensor vêm depois, atuadores e feedback em seguida, e o que é só visual
 (OLED, monitor serial) fica por último. Se o OLED atrasar um quadro, o jogo não sente.
+
+**Por que dois núcleos:** o ESP32 tem dois núcleos (0 = PRO_CPU, 1 = APP_CPU). As tasks
+são criadas com `xTaskCreatePinnedToCore`, e a tabela `config_tarefa_t` em `main.c` tem
+uma coluna `nucleo`. O jogo inteiro (entradas, decisão, sensor, potência e feedback) fica
+no **núcleo 1**; o que é só interface (OLED e serial) fica no **núcleo 0**, junto com as
+tasks do ESP-IDF. Assim os ~25 ms de I2C de cada quadro do OLED nunca atrasam um clique.
+O mutex continua necessário, porque agora duas tasks podem rodar **ao mesmo tempo** em
+núcleos diferentes. Para provar na banca: a tabela do monitor mostra o núcleo de cada
+task (`xTaskGetCoreID`) e a tela FreeRTOS do MODO TESTE também.
 
 **Por que agrupar:** antes era uma task por periférico (o bebedouro tinha 11). Aqui cada
 task é um **assunto**. Por exemplo, a `task_atuadores` concentra tudo que é potência e
@@ -177,6 +186,9 @@ e a task de software timers do FreeRTOS (`Tmr Svc`) só é criada quando o códi
 `xTimerCreate`, o que não é o caso aqui.
 
 ## 6. Comunicação entre as tasks
+
+> Mapa completo de **como, onde (arquivo e função) e por quê** de botões, periféricos,
+> mutex, filas e semáforo: `GUIA_DE_ESTUDO.md`, Parte 4.
 
 | Recurso | Tipo | De → para | Para quê |
 |---|---|---|---|

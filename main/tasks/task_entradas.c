@@ -6,7 +6,7 @@
  * Botões: debounce por tempo, sem vTaskDelay no meio. Cada ação vira um evento (struct)
  * na fila_eventos para a task_jogo:
  *   BT1 clique   -> EVT_BT1_CLIQUE   (standby: ficha | jogando: troca o eixo)
- *   BT1 segurado -> EVT_BT1_LONGO    (standby: próxima página de informação)
+ *   BT1 segurado -> EVT_BT1_LONGO    (standby: entra no MODO TESTE; no teste: sai)
  *   BT2 clique   -> EVT_BT2_CLIQUE   (standby: dificuldade | jogando: desce a garra)
  *   DIP          -> EVT_DIP_LIGOU / EVT_DIP_DESLIGOU
  *

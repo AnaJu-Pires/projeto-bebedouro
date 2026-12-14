@@ -499,7 +499,7 @@ static void teste_rtos(const dados_compartilhados_t *s){
     topo_teste(s, "TESTE: FreeRTOS");
     snprintf(txt, sizeof(txt), "Tasks no chip: %u", (unsigned)uxTaskGetNumberOfTasks());
     oled_texto(0, teste_y(0), txt, 1, true);
-    oled_texto(0, teste_y(1), " (7 do jogo+sistema)", 1, true);
+    oled_texto(0, teste_y(1), " jogo: nucleo 1 (5)", 1, true);
     snprintf(txt, sizeof(txt), "Memoria livre %luKB", (unsigned long)(esp_get_free_heap_size() / 1024));
     oled_texto(0, teste_y(2), txt, 1, true);
     int seg = (int)(agora_ms() / 1000);

@@ -11,7 +11,7 @@
  *
  * Monitor USB (o printf de sempre): a cada params->periodo_monitor_ms uma linha de
  * estado (igual ao "Tempo | Movendo | Garra X Y | Distancia" do original) e, a cada
- * params->vezes_por_tabela linhas, a tabela das tasks (prioridade, situação, pilha livre),
+ * params->vezes_por_tabela linhas, a tabela das tasks (prioridade, núcleo, situação, pilha livre),
  * como a task_monitor do Exemplo 5.
  */
 #include <stdio.h>
@@ -142,8 +142,9 @@ static void imprimir_tabela_tasks(void)
     for (size_t i = 0; i < sizeof(handles) / sizeof(handles[0]); i++) {
         TaskHandle_t h = *handles[i];
         if (h == NULL) continue;
-        printf("  %-15s prio %u  %-9s  pilha livre %4u B\n", pcTaskGetName(h),
-               (unsigned)uxTaskPriorityGet(h), situacao(h),
+        BaseType_t nucleo = xTaskGetCoreID(h);      // núcleo em que a task foi fixada
+        printf("  %-15s prio %u  nucleo %d  %-9s  pilha livre %4u B\n", pcTaskGetName(h),
+               (unsigned)uxTaskPriorityGet(h), (int)nucleo, situacao(h),
                (unsigned)uxTaskGetStackHighWaterMark(h));
     }
     // Tasks criadas pelo próprio ESP-IDF (entram no total acima): procura pelo nome

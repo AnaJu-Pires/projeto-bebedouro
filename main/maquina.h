@@ -54,7 +54,7 @@ typedef enum {
 // ---------------- eventos para a task_jogo (fila com struct, Exemplo 8) ----------------
 typedef enum {
     EVT_BT1_CLIQUE,         // standby: ficha | jogando: troca eixo
-    EVT_BT1_LONGO,          // standby: próxima página
+    EVT_BT1_LONGO,          // standby: entra no MODO TESTE (no teste: sai)
     EVT_BT2_CLIQUE,         // standby: dificuldade | jogando: desce a garra
     EVT_DIP_LIGOU,
     EVT_DIP_DESLIGOU,

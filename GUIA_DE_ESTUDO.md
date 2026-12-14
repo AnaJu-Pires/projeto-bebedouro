@@ -7,7 +7,9 @@ Este guia é para **estudar e apresentar** o firmware da máquina de pelúcia. E
 3. como o FreeRTOS organiza tudo (tasks, prioridades, filas, semáforo, mutex, notificação,
    suspensão), com trechos do código de verdade;
 4. o caminho completo de um clique e de um sopro, do sensor até o LED, o buzzer e o OLED;
-5. perguntas que o professor pode fazer, com respostas prontas para falar.
+5. **como, onde (arquivo e função) e por quê** de cada botão, periférico, mutex, semáforo
+   e fila (Parte 4, o "mapa" para estudar o código);
+6. perguntas que o professor pode fazer, com respostas prontas para falar.
 
 O resumo técnico está em `EXPLICACAO_PROJETO.md`. As telas do OLED estão em
 `docs/telas_oled.png`.
@@ -57,7 +59,7 @@ O `app_main` faz quatro coisas, nesta ordem:
 ```c
 configurar_perifericos();   // 1) pinos, PWM, ADC, UART, DHT11, I2C e NVS por struct (placa.c)
 criar_recursos_rtos();      // 2) mutex, filas e semáforo (maquina.c)
-for (...) xTaskCreate(...); // 3) as 7 tasks, a partir de uma tabela
+for (...) xTaskCreatePinnedToCore(...); // 3) as 7 tasks, a partir de uma tabela
 xTaskNotifyGive(handle_task_jogo);  // 4) libera a task_jogo
 ```
 
@@ -309,17 +311,23 @@ static params_entradas_t config_task_entradas = {
 ```
 
 E a criação sai de uma **tabela** (`config_tarefa_t`), com função, nome, pilha,
-parâmetros, prioridade e onde guardar o handle:
+parâmetros, prioridade, **núcleo** e onde guardar o handle:
 
 ```c
 static const config_tarefa_t tarefas[] = {
-    { task_entradas, "task_entradas", 3072, &config_task_entradas, 4, &handle_task_entradas },
-    { task_jogo,     "task_jogo",     4096, &config_task_jogo,     3, &handle_task_jogo },
+    // funcao        nome             pilha  parametros            prio nucleo handle
+    { task_entradas, "task_entradas", 3072, &config_task_entradas, 4,   1, &handle_task_entradas },
+    { task_jogo,     "task_jogo",     4096, &config_task_jogo,     3,   1, &handle_task_jogo },
     ...
+    { task_display,  "task_display",  4096, &config_task_display,  1,   0, &handle_task_display },
 };
 for (size_t i = 0; i < QTD_TAREFAS; i++)
-    xTaskCreate(t->funcao, t->nome, t->pilha_bytes, t->parametros, t->prioridade, t->handle);
+    xTaskCreatePinnedToCore(t->funcao, t->nome, t->pilha_bytes, t->parametros,
+                            t->prioridade, t->handle, t->nucleo);
 ```
+
+`xTaskCreatePinnedToCore` é o `xTaskCreate` com um parâmetro a mais: o núcleo onde a task
+vai rodar (seção 3.13).
 
 Dentro da task, o primeiro passo é converter o ponteiro:
 
@@ -478,14 +486,104 @@ xSemaphoreGive(mutex_sistema);
 
 ### 3.13 Dois núcleos
 
-O ESP32 tem 2 núcleos. O `xTaskCreate` cria a task **sem afinidade**: o escalonador pode
-rodá-la em qualquer núcleo. Por isso a proteção da struct é por **mutex** (funciona entre
-núcleos) e não por "desligar interrupções". O único trecho com seção crítica é o bit-bang
-do DHT11 (~5 ms), que precisa de tempo exato de microssegundos.
+O ESP32 tem 2 núcleos: o **0** (PRO_CPU) e o **1** (APP_CPU). Cada task é fixada num
+núcleo pela coluna `nucleo` da tabela:
+
+| Núcleo | Tasks | Por quê |
+|---|---|---|
+| **1** | entradas, jogo, ambiente, atuadores, sinalização | é o **tempo real do jogo**: botões, regras, sensor, potência e feedback |
+| **0** | display, comunicação (+ tasks do sistema: IDLE0, ipc0, esp_timer) | é a **interface lenta**: ~25 ms de I2C por quadro e a UART |
+
+Assim o OLED nunca rouba tempo das tasks do jogo, que estão em outro núcleo.
+
+**Como ver o núcleo de cada task:** a tabela do monitor (a cada 15 s) mostra a coluna
+`nucleo`, lida com `xTaskGetCoreID(handle)`. Dentro de uma task, `xPortGetCoreID()` diz
+em qual núcleo ela está rodando naquele instante.
+
+**O mutex continua necessário?** Sim, por dois motivos: no mesmo núcleo uma task de
+prioridade maior pode interromper outra no meio de uma escrita (preempção), e as tasks do
+núcleo 0 (display, comunicação) leem a mesma struct ao mesmo tempo que as do núcleo 1. O
+mutex do FreeRTOS funciona entre núcleos. O único trecho com seção crítica é o bit-bang do
+DHT11 (~5 ms), que precisa de tempo exato de microssegundos.
 
 ---
 
-## Parte 4. Perguntas que o professor pode fazer
+## Parte 4. Mapa: como, onde e por quê
+
+Esta parte responde, para cada coisa do projeto: **onde é configurada**, **onde é usada**
+(arquivo e função) e **por que foi feita assim**. É o roteiro para ler o código.
+
+### 4.1 Botões e chave DIP: varredura com filtro (e não interrupção)
+
+**Caminho de um botão, do pino até o jogo:**
+
+| Etapa | Onde | O que acontece |
+|---|---|---|
+| 1. Configuração | `main/placa.c`, `configurar_perifericos()` | `gpio_config_t btn_conf`: entrada, **pull-up**, `GPIO_INTR_DISABLE` |
+| 2. Leitura do pino | `main/placa.c`, `botao1_pressionado()` | `gpio_get_level(...) == 0` (apertado = 0) |
+| 3. Filtro | `task_entradas.c`, `filtrar()` | a cada 10 ms: contador sobe (apertado) ou desce (solto); muda o estado só nas pontas (0 ou 4) |
+| 4. Clique ou longo | `task_entradas.c`, `botao_de_jogo()` | soltou antes de 1,5 s = clique; segurou 1,5 s = longo |
+| 5. Evento | `maquina.c`, `enviar_evento()` | `xQueueSend(fila_eventos, ...)` |
+| 6. Decisão | `task_jogo.c`, `tratar_evento()` | o mesmo clique vira ficha, troca de eixo ou próximo teste, conforme o estado |
+
+A DIP passa pelas mesmas etapas 1 a 3 e gera `EVT_DIP_LIGOU`/`EVT_DIP_DESLIGOU`.
+
+**Por que varredura a cada 10 ms e não interrupção?**
+1. **O bounce:** um aperto gera vários pulsos em poucos ms. Com interrupção, cada pulso
+   viraria uma interrupção, e ainda precisaríamos de um filtro depois.
+2. **A pressão longa:** precisamos medir **quanto tempo** o botão ficou apertado (1,5 s).
+   A varredura já mede isso contando períodos.
+3. **Simplicidade e segurança:** dentro de uma ISR não pode `printf`, nem mutex, só funções
+   `...FromISR`. Na task, o código é normal.
+4. **Custo baixo:** ler 3 pinos a cada 10 ms é quase nada de CPU, e 10 ms é muito mais
+   rápido que um clique humano (mais de 50 ms).
+
+**Por que o filtro de contagem?** É o debounce por software que o Exemplo 2 da aula pede,
+só que sem `vTaskDelay` no meio (a task nunca para). Um ressalto sobe e desce o contador
+no meio do caminho e nunca chega a 4: não vira clique falso.
+
+### 4.2 Cada periférico: onde é configurado, quem usa e por quê
+
+Regra do projeto: **cada periférico tem uma única task dona**. Assim duas tasks nunca
+brigam pelo mesmo pino ou barramento.
+
+| Periférico | Configurado em (`placa.c`) | Acesso | Task dona (função) | Por quê |
+|---|---|---|---|---|
+| **LEDs** (26/27/14) | `gpio_config_t led_conf` | `leds_definir()` | `task_sinalizacao`, `atualizar_leds()` | só o feedback mexe nos LEDs; o estado vem da struct |
+| **Buzzer** (13) | `gpio_config_t saidas_conf` | `buzzer_definir()` | `task_sinalizacao`, `tocador_passo()` | pedidos chegam pela `fila_sons`; toca sem bloquear |
+| **Relé K1** (19) | `gpio_config_t saidas_conf` | `rele_definir()` | `task_atuadores` (passo 2) | potência isolada: o jogo só pede `garra_fechada` |
+| **PWM J5** (32) | `ledc_timer_config_t` + `ledc_channel_config_t` (200 Hz, 10 bits) | `motor_definir_pct()` | `task_atuadores` (rampa) | o jogo pede `motor_pedido_pct`; a rampa evita pico |
+| **POT** (34) | `adc_oneshot_unit_init_cfg_t` + `adc_oneshot_chan_cfg_t` (12 dB, 12 bits) | `pot_ler_bruto()` | `task_entradas`, `ler_potenciometro()` | 16 leituras ordenadas, média sem as pontas |
+| **Botões e DIP** | `gpio_config_t btn_conf` | `botao1_pressionado()`... | `task_entradas` | seção 4.1 |
+| **DHT11** (25) | `dht11_configurar()` (`components/dht11`) | `dht11_ler()` | `task_ambiente` | o sensor só aceita 1 leitura por segundo: task própria de 1 s |
+| **OLED** (I2C 21/22) | `i2c_placa_configurar()` + `oled_configurar()` | `oled_*()` | `task_display` | só uma task usa o barramento I2C: não precisa de mutex no I2C |
+| **UART J4** (17/16) | `uart_config_t` + `uart_driver_install()` | `uart_ext_enviar/receber()` | `task_comunicacao` | o driver tem buffer próprio; a task espera bytes por até 50 ms |
+| **NVS** (flash) | `nvs_flash_init()` | `recordes_carregar/salvar()` (`recordes.c`) | `task_jogo` | grava no fim da partida, **fora do mutex** (a flash demora alguns ms) |
+
+Exceção de propósito: com a DIP em OFF, `rotina_desligamento_sistema()` (`maquina.c`)
+desliga relé, motor e LEDs direto, **com o mutex pego e a `task_atuadores` suspensa**,
+para cortar a potência na hora.
+
+### 4.3 Mutex, semáforo, filas e notificação: onde são criados e usados
+
+Todos são criados em `criar_recursos_rtos()` (`main/maquina.c`), chamada pelo `app_main`
+**antes** de criar as tasks.
+
+| Recurso | Criação | Quem coloca / libera | Quem pega / espera | Por quê |
+|---|---|---|---|---|
+| `mutex_sistema` | `xSemaphoreCreateMutex()` | todas as tasks: `xSemaphoreGive` depois de mexer na struct | todas: `xSemaphoreTake` antes de mexer; display, sinalização e comunicação usam `copiar_sistema()` | protege a struct `sistema`; herança de prioridade |
+| `fila_eventos` (10) | `xQueueCreate(10, sizeof(evento_t))` | `task_entradas` (`botao_de_jogo`, DIP) e `task_comunicacao` (`executar_comando`), via `enviar_evento()` | `task_jogo`: `xQueueReceive(..., 20 ms)` no laço | nenhum clique se perde, a ordem é mantida e o jogo dorme até ter algo |
+| `fila_sons` (6) | `xQueueCreate(6, sizeof(som_t))` | `task_jogo` e as rotinas, via `tocar_som()` (timeout 0) | `task_sinalizacao`: `xQueueReceive(..., 0)` em `tocador_passo()` | quem pede o som não espera ele tocar |
+| `fila_dht` (1) | `xQueueCreate(1, sizeof(leitura_dht_t))` | `task_ambiente`: `xQueueOverwrite()` | `task_jogo`: `xQueueReceive(..., 0)` | "fila com struct" (Exemplo 8): todos os campos da mesma leitura; só a mais nova importa |
+| `semaforo_tela` | `xSemaphoreCreateBinary()` | `task_jogo`: `pedir_redesenho()` (`xSemaphoreGive`) quando algo muda | `task_display`: `xSemaphoreTake(..., 80 ms)` | redesenha na hora; sem aviso, redesenha por tempo |
+| task notification | (não precisa criar) | `app_main`: `xTaskNotifyGive(handle_task_jogo)` | `task_jogo`: `ulTaskNotifyTake()` no início | o jogo só começa com todas as tasks criadas |
+| suspensão | (handles da tabela) | `rotina_desligamento_sistema()`: `vTaskSuspend` | `rotina_ligamento_sistema()`: `vTaskResume` | DIP OFF corta a potência |
+
+**Por que fila para eventos e mutex para o estado?** Um **evento** acontece uma vez e não
+pode se perder (um clique): vai numa **fila**. Um **estado** é um valor que todo mundo lê
+a qualquer hora (posição da garra, LED, temperatura): fica na **struct com mutex**.
+
+## Parte 5. Perguntas que o professor pode fazer
 
 ### Sobre o RTOS
 
@@ -572,9 +670,11 @@ de uma tabela `config_tarefa_t` e os handles ficam guardados.
 Cada fase tem uma duração. A cada 20 ms ela compara o tempo desde o começo da fase com a
 duração e passa para a próxima. A task nunca fica bloqueada.
 
-**21. E os dois núcleos?**
-As tasks são criadas sem afinidade e podem rodar em qualquer núcleo. Por isso protegemos
-com mutex, que funciona entre núcleos.
+**21. E os dois núcleos? Como saber em qual núcleo cada task roda?**
+Cada task é fixada num núcleo com `xTaskCreatePinnedToCore`: as 5 do jogo no núcleo 1 e
+as 2 de interface (OLED e UART) no núcleo 0, junto com as do sistema. O monitor mostra o
+núcleo de cada uma com `xTaskGetCoreID(handle)`; dentro da task, `xPortGetCoreID()`. A
+struct continua protegida por mutex, que funciona entre núcleos.
 
 ### Sobre o hardware e os periféricos
 
@@ -715,7 +815,7 @@ placar.
 
 ---
 
-## Parte 5. Mapa dos arquivos (onde procurar cada coisa)
+## Parte 6. Mapa dos arquivos (onde procurar cada coisa)
 
 | Quero ver... | Arquivo |
 |---|---|
@@ -737,7 +837,7 @@ placar.
 
 ---
 
-## Parte 6. Como gravar na placa (terminal do ESP-IDF no VS Code)
+## Parte 7. Como gravar na placa (terminal do ESP-IDF no VS Code)
 
 ```
 cd projeto-bebedouro
