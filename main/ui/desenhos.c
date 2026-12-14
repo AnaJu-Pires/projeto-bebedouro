@@ -10,139 +10,16 @@
 #define PI_F 3.14159265f
 
 
-// ---------------- bitmaps (1 = pixel aceso, bit mais significativo à esquerda) ----------------
-static const uint8_t bmp_gota[]          = { 0x20, 0x20, 0x70, 0x70, 0xF8, 0xF8, 0x70 };      // 5x7
-static const uint8_t bmp_coracao[]       = { 0x6C, 0xFE, 0xFE, 0x7C, 0x38, 0x10 };            // 7x6
-static const uint8_t bmp_coracao_mini[]  = { 0x50, 0xF8, 0xF8, 0x70, 0x20 };                  // 5x5
+// ---------------- barra de nível ----------------
 
-void icone_gota(int x, int y)                  { oled_bitmap(x, y, bmp_gota, 5, 7, true); }
-void icone_coracao(int x, int y)               { oled_bitmap(x, y, bmp_coracao, 7, 6, true); }
-
-// Arco de circunferência de 'de' a 'ate' graus (0° = direita, 90° = para baixo)
-static void arco(int cx, int cy, float r, int de, int ate, bool cor){
-    for (int a = de; a <= ate; a += 4) {
-        float rad = a * PI_F / 180.0f;
-        oled_pixel(cx + (int)lroundf(r * cosf(rad)), cy + (int)lroundf(r * sinf(rad)), cor);
-    }
-}
-
-// ---------------- carinhas ----------------
-
-void desenho_carinha(int cx, int cy, int r, expressao_t expressao, uint32_t quadro){
-    oled_circulo_cheio(cx, cy, r, false);   // apaga o fundo
-    oled_circulo(cx, cy, r, true);
-
-    int ex  = r / 3;                 // distância dos olhos ao centro
-    int ey  = cy - r / 4;
-    int er  = r >= 12 ? 2 : 1;       // raio dos olhos
-    bool piscou = (quadro % 45) < 2; // pisca rapidinho de vez em quando
-
-    // ---- olhos ----
-    switch (expressao) {
-    case CARA_DORMINDO:
-        for (int lado = -1; lado <= 1; lado += 2) {
-            arco(cx + lado * ex, ey - 1, er + 1, 20, 160, true);   // pálpebra fechada (curva para baixo)
-        }
-        break;
-    case CARA_SORRISAO:
-        for (int lado = -1; lado <= 1; lado += 2) {               // olhos "^ ^"
-            int x = cx + lado * ex;
-            oled_linha(x - er - 1, ey + 1, x, ey - er, true);
-            oled_linha(x, ey - er, x + er + 1, ey + 1, true);
-        }
-        break;
-    case CARA_APAIXONADA:
-        for (int lado = -1; lado <= 1; lado += 2) {
-            oled_bitmap(cx + lado * ex - 2, ey - 2, bmp_coracao_mini, 5, 5, true);
-        }
-        break;
-    case CARA_SURPRESA:
-        for (int lado = -1; lado <= 1; lado += 2) {
-            oled_circulo(cx + lado * ex, ey, er + 1, true);
-            oled_pixel(cx + lado * ex, ey, true);
-        }
-        break;
-    case CARA_PISCANDO:
-        oled_circulo_cheio(cx - ex, ey, er, true);
-        oled_linha_h(cx + ex - er - 1, ey, 2 * er + 3, true);
-        break;
-    default:   // feliz, triste, concentrada
-        for (int lado = -1; lado <= 1; lado += 2) {
-            if (piscou) oled_linha_h(cx + lado * ex - er, ey, 2 * er + 1, true);
-            else        oled_circulo_cheio(cx + lado * ex, ey, er, true);
-        }
-        break;
-    }
-
-    // ---- boca e detalhes ----
-    float rb = r * 0.5f;
-    switch (expressao) {
-    case CARA_FELIZ:
-    case CARA_APAIXONADA:
-    case CARA_PISCANDO:
-        arco(cx, cy, rb, 25, 155, true);
-        break;
-    case CARA_SORRISAO:
-        for (int dy = 0; dy <= (int)rb; dy++) {                   // meia-lua cheia
-            int meia = (int)sqrtf(rb * rb - dy * dy);
-            oled_linha_h(cx - meia, cy + r / 8 + dy, 2 * meia + 1, true);
-        }
-        break;
-    case CARA_TRISTE: {
-        arco(cx, cy + (int)(r * 0.8f), r * 0.4f, 205, 335, true);
-        int y_lagrima = ey + er + 2 + (int)(quadro % 8);         // lágrima escorrendo
-        if (y_lagrima < cy + r - 2) {
-            oled_pixel(cx - ex, y_lagrima, true);
-            oled_pixel(cx - ex, y_lagrima + 1, true);
-        }
-        break;
-    }
-    case CARA_DORMINDO: {
-        int rr = (quadro / 5) % 2 ? 2 : 1;                       // boquinha "respirando"
-        oled_circulo(cx, cy + r / 2, rr, true);
-        break;
-    }
-    case CARA_CONCENTRADA: {
-        oled_linha_h(cx - r / 4, cy + r / 2, r / 2 + 1, true);
-        int gx = cx + (int)(r * 0.75f), gy = cy - r / 2 + (int)((quadro / 3) % 3);
-        oled_bitmap(gx, gy, bmp_gota, 5, 7, true);              // gotinha de suor
-        break;
-    }
-    case CARA_SURPRESA:
-        oled_circulo(cx, cy + r / 2, r / 6 + 1, true);
-        break;
-    }
-}
-
-// ---------------- instrumentos ----------------
-
-void desenho_termometro(int x, int y, int h, int pct){
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    int tubo = h - 8;
-    oled_retangulo_arredondado(x, y, 7, tubo, true);
-    oled_circulo_cheio(x + 3, y + h - 5, 4, true);
-    int util = tubo - 3;
-    int cheio = util * pct / 100;
-    oled_retangulo_cheio(x + 2, y + tubo - cheio - 1, 3, cheio + 2, true);
-    for (int marca = y + 3; marca < y + tubo - 2; marca += 5) {
-        oled_linha_h(x + 8, marca, 2, true);
-    }
-}
-
+// Barra no estilo fliperama: contorno e "blocos" de 3 px separados por 1 px.
 void desenho_barra(int x, int y, int largura, int altura, int pct){
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
+    pct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
     oled_retangulo(x, y, largura, altura, true);
-    int cheio = (largura - 4) * pct / 100;
-    oled_retangulo_cheio(x + 2, y + 2, cheio, altura - 4, true);
-}
-
-void desenho_zzz(int x, int y, uint32_t quadro){
-    for (int i = 0; i < 2; i++) {
-        int fase = (int)((quadro / 2 + i * 10) % 20);    // cada "z" sobe e some
-        int escala = fase > 10 ? 2 : 1;
-        oled_texto(x + fase / 2, y + 12 - fase, "z", escala, true);
+    int blocos_max = (largura - 3) / 4;                      // cabem quantos blocos
+    int blocos = (blocos_max * pct + 50) / 100;              // arredonda
+    for (int b = 0; b < blocos; b++) {
+        oled_retangulo_cheio(x + 2 + b * 4, y + 2, 3, altura - 4, true);
     }
 }
 
@@ -157,17 +34,6 @@ static const uint8_t bmp_pelucias[PELUCIA_TIPOS][8] = {
 
 void desenho_pelucia_mini(int cx, int cy, tipo_pelucia_t tipo, bool cor){
     oled_bitmap(cx - 4, cy - 4, bmp_pelucias[tipo % PELUCIA_TIPOS], 8, 8, cor);
-}
-
-void desenho_urso(int cx, int cy, int r, expressao_t expressao, uint32_t quadro){
-    // Orelhas (desenhadas antes: a carinha apaga o que ficar dentro do rosto)
-    int ox = r * 7 / 10, oy = r * 3 / 4, ro = r / 3 + 1;
-    for (int lado = -1; lado <= 1; lado += 2) {
-        oled_circulo_cheio(cx + lado * ox, cy - oy, ro, true);
-        oled_circulo_cheio(cx + lado * ox, cy - oy, ro - 2, false);
-        oled_pixel(cx + lado * ox, cy - oy, true);
-    }
-    desenho_carinha(cx, cy, r, expressao, quadro);
 }
 
 // ---------------- garra ----------------
@@ -238,10 +104,6 @@ void desenho_pelucia_grande(int cx, int cy, tipo_pelucia_t tipo, int escala){
     bitmap_escala(cx - 4 * escala, cy - 4 * escala, bmp_pelucias[tipo % PELUCIA_TIPOS], 8, 8, escala);
 }
 
-void desenho_trofeu_grande(int x, int y){
-    bitmap_escala(x, y, bmp_trofeu, 7, 8, 3);
-}
-
 void desenho_moeda(int cx, int cy, int r){
     oled_circulo_cheio(cx, cy, r, false);
     oled_circulo(cx, cy, r, true);
@@ -249,9 +111,11 @@ void desenho_moeda(int cx, int cy, int r){
     oled_linha_v(cx, cy - r / 2, r, true);              // o "1" da ficha
 }
 
+// Símbolo de liga/desliga: círculo com uma "abertura" em cima e o tracinho no meio
 void desenho_power(int cx, int cy, int r){
-    arco(cx, cy, (float)r, -60, 240, true);              // círculo aberto em cima
-    oled_linha_v(cx, cy - r - 1, r + 1, true);           // tracinho
+    oled_circulo(cx, cy, r, true);
+    oled_retangulo_cheio(cx - r / 2, cy - r - 1, r + 1, r / 2 + 2, false);   // abre o topo
+    oled_linha_v(cx, cy - r - 1, r + 1, true);
 }
 
 // Lâmpadas em volta de um retângulo: a cada quadro a luz "corre" uma posição
@@ -310,18 +174,6 @@ void desenho_maquina_frente(int x, int y, bool acesa, uint32_t quadro){
     oled_retangulo(x + 27, y + 41, 12, 8, true);          // saída
     oled_linha_v(x + 42, y + 41, 6, true);                // fenda da ficha
     (void)quadro;
-}
-
-// Fumaça/vapor subindo a partir de (x, y): três fios ondulando
-void desenho_vapor(int x, int y, uint32_t quadro){
-    for (int fio = 0; fio < 3; fio++) {
-        for (int k = 0; k < 14; k++) {
-            int yy = y - k;
-            float fase = (k + (int)quadro + fio * 5) * 0.6f;
-            int xx = x + fio * 6 + (int)lroundf(2.0f * sinf(fase));
-            if ((k + (int)quadro) % 5 != 0) oled_pixel(xx, yy, true);
-        }
-    }
 }
 
 // Confete caindo na tela inteira (posições pseudoaleatórias fixas, deslocadas pelo quadro)

@@ -6,7 +6,7 @@
  *   task_entradas     ENTRADAS      BT1, BT2, chave DIP e potenciômetro
  *   task_jogo         DECISÃO       máquina de estados e regras do jogo
  *   task_ambiente     SENSOR        DHT11: temperatura, umidade e detector de sopro
- *   task_atuadores    POTÊNCIA      motor (PWM J5), garra (relé K1) e proteção térmica
+ *   task_atuadores    POTÊNCIA      motor (PWM J5), garra (relé K1) e limite de uso da garra
  *   task_sinalizacao  FEEDBACK      3 LEDs + buzzer
  *   task_display      INTERFACE     OLED
  *   task_comunicacao  COMUNICAÇÃO   UART do J4 (comandos + telemetria) e monitor serial USB
@@ -30,6 +30,7 @@ typedef struct {
     uint32_t       pilha_bytes;   // ESP-IDF: pilha em BYTES (não em words)
     void          *parametros;    // ponteiro para o struct params_xxx_t (ou NULL)
     UBaseType_t    prioridade;    // maior número = mais prioridade
+    BaseType_t     nucleo;        // 0 = PRO_CPU (interface + sistema), 1 = APP_CPU (jogo)
     TaskHandle_t  *handle;        // onde guardar o identificador
 } config_tarefa_t;
 
@@ -37,7 +38,7 @@ typedef struct {
 typedef struct {
     uint32_t periodo_ms;          // varredura dos botões e da DIP
     uint32_t debounce_ms;
-    uint32_t longo_ms;            // BT1 segurado: próxima página
+    uint32_t longo_ms;            // BT1 segurado: entra/sai do MODO TESTE
     uint32_t pot_a_cada;          // lê o POT a cada N períodos (10 ms x 5 = 50 ms)
     uint8_t  pot_amostras;        // leituras por média
 } params_entradas_t;
@@ -56,10 +57,8 @@ typedef struct {
 typedef struct {
     uint32_t periodo_ms;
     int      passo_rampa_pct;     // quanto o PWM sobe/desce por período (partida suave)
-    float    aquece_c_por_s;      // modelo térmico da bobina
-    float    resfria_por_s;
-    float    quente_c;
-    float    fria_c;
+    uint32_t limite_uso_ms;       // garra fechada no máximo isso por janela de 60 s
+    uint32_t libera_uso_ms;       // histerese: sai do descanso abaixo disso
 } params_atuadores_t;
 
 typedef struct {

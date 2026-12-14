@@ -1,7 +1,7 @@
 /*
  * placa.h - acesso ao hardware da placa GRUSEMB (placa do Gabriel)
  *
- * Mesmo placa.c usado no bebedouro e na cafeteira: TODOS os periféricos da placa.
+ * Uma função por ação de hardware: o resto do código nunca chama o driver direto.
  * A configuração é feita como nos slides da aula U2.4 (Exemplo 5): uma função
  * configurar_perifericos() que preenche as structs do ESP-IDF (gpio_config_t,
  * ledc_timer_config_t, ledc_channel_config_t, adc_oneshot_*_cfg_t, uart_config_t)

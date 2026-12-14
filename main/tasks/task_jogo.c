@@ -13,7 +13,8 @@
  * "passo de tempo": move a garra, conta o relógio, avança as fases.
  *
  * Estados: DESLIGADO -> STANDBY -> JOGANDO -> GARRA -> RESULTADO -> STANDBY
- *                                                              \-> RESFRIANDO (bobina quente)
+ *                         |                                    \-> DESCANSO (garra usada demais)
+ *                         +-> TESTE (BT1 segurado: MODO TESTE do fliperama)
  */
 #include <stdio.h>
 #include <string.h>
@@ -55,7 +56,7 @@ static void mudar_fase(fase_garra_t fase)
 static void entrar_standby(void)
 {
     mudar_estado(ESTADO_STANDBY);
-    sistema.pagina           = PAG_PRINCIPAL;
+    sistema.teste_passo      = -1;
     sistema.motor_pedido_pct = 0;
     sistema.garra_fechada    = false;
 }
@@ -63,7 +64,6 @@ static void entrar_standby(void)
 static void trocar_dificuldade(void)
 {
     sistema.dificuldade = (dificuldade_t)((sistema.dificuldade + 1) % DIF_QTD);
-    sistema.pagina = PAG_PRINCIPAL;
     printf("[task_jogo] Dificuldade: %s (margem %.0f, %d pelucias)\n",
            jogo_nome_dificuldade(sistema.dificuldade), jogo_margem(sistema.dificuldade, false),
            jogo_qtd_pelucias(sistema.dificuldade));
@@ -171,14 +171,57 @@ static void finalizar_partida(void)
 
 static void sair_do_resultado(void)
 {
-    if (sistema.bobina_quente) {
-        mudar_estado(ESTADO_RESFRIANDO);
+    if (sistema.garra_descanso) {
+        mudar_estado(ESTADO_DESCANSO);
         sistema.motor_pedido_pct = 0;
         sistema.garra_fechada = false;
-        printf("[task_jogo] Bobina da garra a ~%.0f C: esperando esfriar\n", sistema.bobina_c);
+        printf("[task_jogo] Garra fechada %.1f s no ultimo minuto: descanso\n",
+               sistema.garra_uso_ms / 1000.0f);
     } else {
         entrar_standby();
     }
+}
+
+// ---------------- MODO TESTE (service mode do fliperama) ----------------
+
+static void entrar_modo_teste(void)
+{
+    mudar_estado(ESTADO_TESTE);
+    sistema.teste_item     = TESTE_SAIDAS;
+    sistema.teste_passo    = -1;
+    sistema.teste_desde_ms = agora_ms();
+    tocar_som(SOM_CLIQUE);
+    printf("[task_jogo] MODO TESTE\n");
+}
+
+static void parar_teste_saidas(void)
+{
+    sistema.teste_passo      = -1;
+    sistema.motor_pedido_pct = 0;
+    sistema.garra_fechada    = false;
+}
+
+// Teste das saídas: uma de cada vez, TESTE_PASSO_MS cada.
+// Passos 0..2 = LEDs (a task_sinalizacao acende pelo teste_passo), 3 = buzzer,
+// 4 = relé K1 (pedido de garra fechada), 5 = motor no J5 (pedido de 60 %).
+static void passo_teste(int64_t agora)
+{
+    if (agora - sistema.teste_desde_ms > TESTE_VOLTA_MS) {   // esquecido: volta sozinho
+        parar_teste_saidas();
+        entrar_standby();
+        return;
+    }
+    if (sistema.teste_passo < 0) return;
+    int passo = (int)((agora - sistema.teste_passo_desde_ms) / TESTE_PASSO_MS);
+    if (passo >= TESTE_PASSOS) {
+        parar_teste_saidas();
+        definir_aviso("TESTE OK", 1500);
+        return;
+    }
+    if (passo == 3 && sistema.teste_passo != 3) tocar_som(SOM_TIC);
+    sistema.teste_passo      = passo;
+    sistema.garra_fechada    = passo == 4;
+    sistema.motor_pedido_pct = passo == 5 ? 60 : 0;
 }
 
 // ---------------- eventos ----------------
@@ -217,16 +260,14 @@ static void tratar_evento(const evento_t *ev)
 
     case ESTADO_STANDBY:
         if (ev->tipo == EVT_BT1_LONGO) {
-            sistema.pagina = (pagina_t)((sistema.pagina + 1) % PAG_QTD);
-            sistema.pagina_desde_ms = agora_ms();
-            tocar_som(SOM_CLIQUE);
+            entrar_modo_teste();
         } else if (nivel) {
             trocar_dificuldade();
             sistema.menu_ate_ms = agora_ms() + 4000;    // mostra o menu de nível por 4 s
         } else if (ficha) {
-            if (sistema.bobina_quente) {            // proteção (pode esquentar no meio)
+            if (sistema.garra_descanso) {           // limite de uso da garra
                 tocar_som(SOM_NEGADO);
-                definir_aviso("GARRA ESFRIANDO", 2000);
+                definir_aviso("GARRA DESCANSANDO", 2000);
             } else {
                 comecar_partida();
             }
@@ -255,12 +296,32 @@ static void tratar_evento(const evento_t *ev)
         if (ficha || nivel) sair_do_resultado();    // qualquer botão pula o resultado
         break;
 
-    case ESTADO_RESFRIANDO:
+    case ESTADO_DESCANSO:
         if (ficha) {
             tocar_som(SOM_NEGADO);
-            definir_aviso("ESPERE ESFRIAR", 1500);
+            definir_aviso("ESPERE A GARRA", 1500);
         } else if (nivel) {
             trocar_dificuldade();
+        }
+        break;
+
+    case ESTADO_TESTE:
+        sistema.teste_desde_ms = agora_ms();
+        if (ev->tipo == EVT_BT1_LONGO) {                // sai do MODO TESTE
+            parar_teste_saidas();
+            tocar_som(SOM_CLIQUE);
+            entrar_standby();
+        } else if (ev->tipo == EVT_BT1_CLIQUE) {        // próxima tela de teste
+            parar_teste_saidas();
+            sistema.teste_item = (teste_item_t)((sistema.teste_item + 1) % TESTE_QTD);
+            tocar_som(SOM_CLIQUE);
+        } else if (ev->tipo == EVT_BT2_CLIQUE && sistema.teste_item == TESTE_SAIDAS) {
+            sistema.teste_passo = 0;                    // roda o teste das saídas
+            sistema.teste_passo_desde_ms = agora_ms();
+        } else if (ev->tipo == EVT_CMD_ZERAR && sistema.teste_item == TESTE_PLACAR) {
+            memset(&sistema.recordes, 0, sizeof(sistema.recordes));
+            salvar_recordes_pendente = true;
+            definir_aviso("RECORDES ZERADOS", 2000);
         }
         break;
     }
@@ -371,10 +432,8 @@ static void passo_garra(int64_t agora)
 static void passo_de_tempo(int64_t agora, float dt_s)
 {
     switch (sistema.estado) {
-    case ESTADO_STANDBY:
-        if (sistema.pagina != PAG_PRINCIPAL && agora - sistema.pagina_desde_ms > PAGINA_VOLTA_MS) {
-            sistema.pagina = PAG_PRINCIPAL;
-        }
+    case ESTADO_TESTE:
+        passo_teste(agora);
         break;
     case ESTADO_JOGANDO:
         passo_jogando(agora, dt_s);
@@ -385,8 +444,8 @@ static void passo_de_tempo(int64_t agora, float dt_s)
     case ESTADO_RESULTADO:
         if (agora - sistema.estado_desde_ms >= RESULTADO_MS) sair_do_resultado();
         break;
-    case ESTADO_RESFRIANDO:
-        if (!sistema.bobina_quente) {
+    case ESTADO_DESCANSO:
+        if (!sistema.garra_descanso) {
             definir_aviso("GARRA PRONTA!", 2000);
             tocar_som(SOM_LIGAR);
             entrar_standby();

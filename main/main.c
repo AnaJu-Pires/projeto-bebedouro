@@ -8,7 +8,7 @@
  * Como se joga (o mesmo do original, com o que a placa acrescenta):
  *   DIP     liga/desliga a máquina
  *   STANDBY BT2 troca a dificuldade (LED verde/azul/vermelho), BT1 = "ficha" (começa)
- *           BT1 segurado 1,5 s = páginas: recordes, sensores, RTOS
+ *           BT1 segurado 1,5 s = MODO TESTE do fliperama (saídas, entradas, RTOS, placar)
  *   JOGANDO POT = joystick: meio parado, girar anda (mais giro = mais rápido),
  *           BT1 troca o eixo X/Y, BT2 desce a garra. 30 s (45 s no difícil); depois desce sozinha.
  *           FÁCIL/NORMAL: pelúcias visíveis no OLED, LED verde = turbo ativo.
@@ -72,10 +72,8 @@ static params_ambiente_t config_task_ambiente = {
 static params_atuadores_t config_task_atuadores = {
     .periodo_ms      = 20,
     .passo_rampa_pct = MOTOR_RAMPA_PCT_POR_PASSO,
-    .aquece_c_por_s  = BOBINA_AQUECE_C_POR_S,
-    .resfria_por_s   = BOBINA_RESFRIA_POR_S,
-    .quente_c        = BOBINA_QUENTE_C,
-    .fria_c          = BOBINA_FRIA_C,
+    .limite_uso_ms   = USO_LIMITE_MS,
+    .libera_uso_ms   = USO_LIBERA_MS,
 };
 
 static params_sinalizacao_t config_task_sinalizacao = {
@@ -97,15 +95,18 @@ static params_comunicacao_t config_task_comunicacao = {
 
 // ---------------- tabela de criação das tasks ----------------
 // Prioridade: entradas (4) > decisão e sensor (3) > atuadores e sinalização (2) > interface (1)
+// Núcleo: o ESP32 tem 2. O JOGO (entradas, decisão, sensor, potência, feedback) fica no
+// núcleo 1; a INTERFACE lenta (OLED no I2C, UART/monitor) fica no núcleo 0, junto com as
+// tasks do sistema. Assim os ~25 ms de I2C de cada quadro nunca atrasam o jogo.
 static const config_tarefa_t tarefas[] = {
-    // funcao             nome                pilha  parametros                 prio handle
-    { task_entradas,     "task_entradas",    3072, &config_task_entradas,      4, &handle_task_entradas },
-    { task_jogo,         "task_jogo",        4096, &config_task_jogo,          3, &handle_task_jogo },
-    { task_ambiente,     "task_ambiente",    3072, &config_task_ambiente,      3, &handle_task_ambiente },
-    { task_atuadores,    "task_atuadores",   3072, &config_task_atuadores,     2, &handle_task_atuadores },
-    { task_sinalizacao,  "task_sinaliz",     3072, &config_task_sinalizacao,   2, &handle_task_sinalizacao },
-    { task_display,      "task_display",     4096, &config_task_display,       1, &handle_task_display },
-    { task_comunicacao,  "task_comunic",     4096, &config_task_comunicacao,   1, &handle_task_comunicacao },
+    // funcao             nome                pilha  parametros                 prio nucleo handle
+    { task_entradas,     "task_entradas",    3072, &config_task_entradas,      4,   1, &handle_task_entradas },
+    { task_jogo,         "task_jogo",        4096, &config_task_jogo,          3,   1, &handle_task_jogo },
+    { task_ambiente,     "task_ambiente",    3072, &config_task_ambiente,      3,   1, &handle_task_ambiente },
+    { task_atuadores,    "task_atuadores",   3072, &config_task_atuadores,     2,   1, &handle_task_atuadores },
+    { task_sinalizacao,  "task_sinaliz",     3072, &config_task_sinalizacao,   2,   1, &handle_task_sinalizacao },
+    { task_display,      "task_display",     4096, &config_task_display,       1,   0, &handle_task_display },
+    { task_comunicacao,  "task_comunic",     4096, &config_task_comunicacao,   1,   0, &handle_task_comunicacao },
 };
 #define QTD_TAREFAS (sizeof(tarefas) / sizeof(tarefas[0]))
 
@@ -114,7 +115,7 @@ void app_main(void)
     printf("\n=============================================\n");
     printf(" MAQUINA DE PELUCIA RTOS - PLACA GRUSEMB\n");
     printf(" DIP: liga/desliga\n");
-    printf(" Standby: BT2 dificuldade | BT1 ficha | BT1 1,5 s paginas\n");
+    printf(" Standby: BT2 dificuldade | BT1 ficha | BT1 1,5 s MODO TESTE\n");
     printf(" Jogando: POT joystick (meio = parado) | BT1 troca eixo | BT2 desce a garra\n");
     printf(" Sopre no DHT11 durante a partida: GARRA TURBO\n");
     printf("=============================================\n");
@@ -125,13 +126,15 @@ void app_main(void)
     // 2) Mutex, filas e semáforo antes de qualquer task
     criar_recursos_rtos();
 
-    // 3) Tasks com prioridades, parâmetros e armazenamento de handles
+    // 3) Tasks com prioridades, núcleo, parâmetros e armazenamento de handles
     for (size_t i = 0; i < QTD_TAREFAS; i++) {
         const config_tarefa_t *t = &tarefas[i];
-        BaseType_t ok = xTaskCreate(t->funcao, t->nome, t->pilha_bytes, t->parametros,
-                                    t->prioridade, t->handle);
-        printf("[app_main] %-15s prio %u pilha %4lu B: %s\n", t->nome, (unsigned)t->prioridade,
-               (unsigned long)t->pilha_bytes, ok == pdPASS ? "criada" : "ERRO");
+        // xTaskCreatePinnedToCore = xTaskCreate + o núcleo onde a task vai rodar
+        BaseType_t ok = xTaskCreatePinnedToCore(t->funcao, t->nome, t->pilha_bytes, t->parametros,
+                                                t->prioridade, t->handle, t->nucleo);
+        printf("[app_main] %-15s prio %u nucleo %d pilha %4lu B: %s\n", t->nome,
+               (unsigned)t->prioridade, (int)t->nucleo, (unsigned long)t->pilha_bytes,
+               ok == pdPASS ? "criada" : "ERRO");
         configASSERT(ok == pdPASS);
     }
 

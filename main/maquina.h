@@ -27,7 +27,8 @@ typedef enum {
     ESTADO_JOGANDO,         // partida: POT move a garra, BT1 troca eixo, BT2 desce
     ESTADO_GARRA,           // sequência automática: desce, fecha, sobe, leva, solta
     ESTADO_RESULTADO,       // prêmio ou derrota, pontos e recorde
-    ESTADO_RESFRIANDO,      // bobina da garra quente: espera esfriar para aceitar ficha
+    ESTADO_DESCANSO,        // garra usada demais no último minuto: pausa obrigatória
+    ESTADO_TESTE,           // MODO TESTE do fliperama (BT1 segurado no standby)
 } estado_sistema_t;
 
 // Sub-estados do ESTADO_GARRA (cada um dura um tempo fixo, sem delay bloqueante)
@@ -39,19 +40,21 @@ typedef enum {
     FASE_SOLTANDO,
 } fase_garra_t;
 
-// Páginas de informação (BT1 segurado 1,5 s no standby)
+// Itens do MODO TESTE (como o "service mode" das máquinas de fliperama)
 typedef enum {
-    PAG_PRINCIPAL = 0,
-    PAG_RECORDES,
-    PAG_SENSORES,
-    PAG_RTOS,
-    PAG_QTD
-} pagina_t;
+    TESTE_SAIDAS = 0,       // BT2 testa LED a LED, buzzer, relé e motor
+    TESTE_ENTRADAS,         // botões, DIP, POT e DHT11 ao vivo
+    TESTE_RTOS,             // tasks, memória, tempo ligado, UART
+    TESTE_PLACAR,           // recordes gravados na NVS
+    TESTE_QTD
+} teste_item_t;
+
+#define TESTE_PASSOS 6      // vermelho, verde, azul, buzzer, relé, motor
 
 // ---------------- eventos para a task_jogo (fila com struct, Exemplo 8) ----------------
 typedef enum {
     EVT_BT1_CLIQUE,         // standby: ficha | jogando: troca eixo
-    EVT_BT1_LONGO,          // standby: próxima página
+    EVT_BT1_LONGO,          // standby: entra no MODO TESTE (no teste: sai)
     EVT_BT2_CLIQUE,         // standby: dificuldade | jogando: desce a garra
     EVT_DIP_LIGOU,
     EVT_DIP_DESLIGOU,
@@ -84,7 +87,7 @@ typedef struct {
     uint32_t falhas;
 } leitura_dht_t;
 
-// ---------------- sons do buzzer ATIVO (ritmos de bipes) ----------------
+// ---------------- sons do buzzer ATIVO (partituras de bipes) ----------------
 typedef enum {
     SOM_CLIQUE,
     SOM_LIGAR,
@@ -99,7 +102,7 @@ typedef enum {
     SOM_DERROTA,
     SOM_RECORDE,
     SOM_TURBO,
-    SOM_NEGADO,             // botão sem efeito (ex.: ficha com a bobina quente)
+    SOM_NEGADO,             // botão sem efeito (ex.: ficha com a garra em descanso)
     SOM_QTD
 } som_t;
 
@@ -118,8 +121,10 @@ typedef struct {
     fase_garra_t     fase;
     int64_t          fase_desde_ms;
     int64_t          estado_desde_ms;
-    pagina_t         pagina;
-    int64_t          pagina_desde_ms;
+    teste_item_t     teste_item;          // MODO TESTE: tela atual
+    int64_t          teste_desde_ms;      // último botão no MODO TESTE (sai sozinho)
+    int              teste_passo;         // teste das saídas: -1 parado, 0..TESTE_PASSOS-1
+    int64_t          teste_passo_desde_ms;
     dificuldade_t    dificuldade;
     bool             eixo_y;              // false = movendo X, true = movendo Y
     int              garra_dir;           // joystick: -1 = para trás, 0 = parada, +1 = para frente
@@ -159,14 +164,16 @@ typedef struct {
 
     // ===== task_entradas =====
     bool chave_dip;
+    bool bt1_apertado, bt2_apertado;      // estado filtrado (MODO TESTE mostra ao vivo)
     int  pot_bruto;                       // média 0..4095
     int  pot_pct;                         // 0..100 = joystick (50 = parada)
 
     // ===== task_atuadores =====
     int   motor_pct;                      // PWM aplicado agora (com rampa)
     bool  rele_ligado;
-    float bobina_c;                       // temperatura ESTIMADA da bobina
-    bool  bobina_quente;
+    uint32_t garra_uso_ms;                // tempo de garra FECHADA nos últimos 60 s
+    bool     garra_descanso;              // passou do limite: pausa até sobrar espaço
+    int      libera_em_s;                 // quanto falta para sair do descanso
 
     // ===== task_comunicacao =====
     uint32_t uart_linhas_enviadas;
