@@ -107,7 +107,14 @@ static void imprimir_tabela_tasks(void)
                (unsigned)uxTaskPriorityGet(h), situacao(h),
                (unsigned)uxTaskGetStackHighWaterMark(h));
     }
-    printf("\n");
+    // Tasks criadas pelo próprio ESP-IDF (entram no total acima): procura pelo nome
+    static const char *const do_sistema[] = { "IDLE0", "IDLE1", "IDLE", "ipc0", "ipc1",
+                                              "esp_timer", "Tmr Svc", "main" };
+    printf("  sistema (ESP-IDF):");
+    for (size_t i = 0; i < sizeof(do_sistema) / sizeof(do_sistema[0]); i++) {
+        if (xTaskGetHandle(do_sistema[i]) != NULL) printf(" %s", do_sistema[i]);
+    }
+    printf("\n\n");
 }
 
 static void imprimir_linha_estado(void)

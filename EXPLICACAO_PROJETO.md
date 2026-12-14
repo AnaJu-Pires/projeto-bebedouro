@@ -159,8 +159,8 @@ menos troca de contexto, e cada uma é mais fácil de explicar.
 ### Quantas tasks aparecem no total
 
 A página FreeRTOS do OLED e a tabela do monitor mostram `uxTaskGetNumberOfTasks()`, que
-conta **todas** as tasks do chip, não só as nossas. Com o ESP32 de 2 núcleos devem
-aparecer **12**: as **7 da aplicação** e **5 do próprio ESP-IDF**:
+conta **todas** as tasks do chip, não só as nossas. Na placa apareceram **11**: as
+**7 da aplicação** e mais **4 criadas pelo próprio ESP-IDF**. As candidatas são:
 
 | Task do sistema | Para que serve |
 |---|---|
@@ -168,9 +168,12 @@ aparecer **12**: as **7 da aplicação** e **5 do próprio ESP-IDF**:
 | `ipc0` e `ipc1` | uma por núcleo; deixa um núcleo pedir para o outro executar uma função (usado por drivers e pelo Wi-Fi/flash) |
 | `esp_timer` | executa os callbacks do `esp_timer` (o relógio de alta resolução que `agora_ms()` usa) |
 
-A task `main`, que roda o `app_main`, apaga a si mesma quando o `app_main` termina, por
-isso ela some depois de alguns instantes. A task de software timers do FreeRTOS (`Tmr Svc`)
-só é criada quando o código usa `xTimerCreate`, o que não é o caso aqui.
+Quais delas existem depende da versão e da configuração do ESP-IDF. Para não ter dúvida
+na banca, a tabela do monitor (a cada 15 s) termina com a linha `sistema (ESP-IDF): ...`,
+que procura cada uma pelo nome (`xTaskGetHandle`) e mostra exatamente as que existem na
+placa. A task `main`, que roda o `app_main`, apaga a si mesma quando o `app_main` termina,
+e a task de software timers do FreeRTOS (`Tmr Svc`) só é criada quando o código usa
+`xTimerCreate`, o que não é o caso aqui.
 
 ## 6. Comunicação entre as tasks
 

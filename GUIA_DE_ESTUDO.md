@@ -279,10 +279,12 @@ cada task é um **assunto**. A `task_atuadores` junta motor, relé e proteção 
 (potência e segurança). A `task_sinalizacao` junta LEDs e buzzer (feedback). Menos tasks =
 menos pilhas na RAM e menos troca de contexto.
 
-**Tasks do sistema:** a página FreeRTOS mostra o total do chip, normalmente **12**: as 7
-nossas + `IDLE0`, `IDLE1` (uma por núcleo, roda quando ninguém mais está pronto), `ipc0`,
-`ipc1` (um núcleo pede ao outro para executar uma função) e `esp_timer` (callbacks do
-relógio de alta resolução). A task `main` do `app_main` se apaga quando ele termina.
+**Tasks do sistema:** a página FreeRTOS mostra o total do chip. Na placa apareceram **11**:
+as 7 nossas + **4 do ESP-IDF**. As candidatas são `IDLE0` e `IDLE1` (uma por núcleo, roda
+quando ninguém mais está pronto), `ipc0` e `ipc1` (um núcleo pede ao outro para executar
+uma função) e `esp_timer` (callbacks do relógio de alta resolução). A tabela do monitor
+termina com a linha `sistema (ESP-IDF): ...`, que mostra exatamente quais existem na placa:
+confira antes da banca. A task `main` do `app_main` se apaga quando ele termina.
 
 ### 3.3 Como uma task é criada: structs (igual ao Exemplo 5 da aula U2.4)
 
@@ -496,9 +498,10 @@ um clique curto poderia se perder.
 **4. Por que o display tem prioridade 1?**
 É só visual. Se um quadro atrasar, ninguém percebe, e ele não atrapalha o jogo.
 
-**5. O monitor mostra 12 tasks. Vocês não tinham 7?**
-São 7 nossas e 5 do ESP-IDF: `IDLE0` e `IDLE1` (uma por núcleo), `ipc0` e `ipc1`
-(comunicação entre núcleos) e `esp_timer` (callbacks do relógio de alta resolução).
+**5. O OLED mostra 11 tasks. Vocês não tinham 7?**
+São 7 nossas e 4 que o próprio ESP-IDF cria. A linha `sistema (ESP-IDF)` do monitor
+lista quais são (entre `IDLE0`/`IDLE1`, uma por núcleo, `ipc0`/`ipc1`, comunicação entre
+núcleos, e `esp_timer`, callbacks do relógio de alta resolução).
 
 **6. Para que serve a task IDLE?**
 Roda quando nenhuma outra está pronta. Também libera a memória de tasks apagadas e
