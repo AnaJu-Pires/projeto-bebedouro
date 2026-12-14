@@ -20,9 +20,8 @@
  *    Se o "sopro" durar demais, era o ambiente que mudou: as bases são recalibradas.
  *    Também calcula forca_sopro_pct (0..100), o medidor de sopro do OLED.
  *
- * 2) TEMPERATURA AMBIENTE PARA A PROTEÇÃO TÉRMICA
- *    A task_atuadores estima a temperatura da bobina da garra partindo da temperatura
- *    ambiente: sala quente = bobina esquenta antes = a máquina pede pausa antes.
+ * 2) TEMPERATURA E UMIDADE AMBIENTE
+ *    Aparecem na tela da máquina desligada, no MODO TESTE e na telemetria do J4.
  *
  * A leitura vai para a fila_dht como UM struct (Exemplo 8 da aula, "fila com struct").
  * A fila tem tamanho 1 e é escrita com xQueueOverwrite: quem lê pega sempre a mais nova.

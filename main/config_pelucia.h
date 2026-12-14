@@ -11,7 +11,7 @@
 // ---------------- LEDs (cor de cada LED da placa) ----------------
 // LED1 = GPIO26, LED2 = GPIO27, LED3 = GPIO14. Se a ordem das cores na sua placa
 // for outra, troque só estes índices.
-#define LED_VERMELHO              0      // eixo X / dificuldade DIFÍCIL / bobina quente
+#define LED_VERMELHO              0      // eixo X / dificuldade DIFÍCIL / garra em descanso
 #define LED_VERDE                 1      // RADAR / dificuldade FÁCIL
 #define LED_AZUL                  2      // eixo Y / dificuldade NORMAL
 
@@ -100,22 +100,22 @@
 #define ESCORREGA_TURBO_RASPAO    25
 #define DHT_PERIODO_MS            1000   // o DHT11 não aceita leitura mais rápida que 1 s
 
-// ---------------- proteção térmica da bobina da garra (relé K1) ----------------
-// A placa não mede a bobina; a temperatura é ESTIMADA (modelo de 1ª ordem, lei de Newton)
-// partindo da temperatura ambiente medida pelo DHT11:
-//   dT/dt = AQUECE * rele  -  RESFRIA * (T - T_ambiente)
-// Acima de QUENTE a máquina não aceita ficha até a bobina voltar a FRIA.
-// Na prática: 3 jogadas rápidas seguidas aquecem a bobina e a máquina pede ~30 s de pausa.
-#define BOBINA_AQUECE_C_POR_S     6.0f
-#define BOBINA_RESFRIA_POR_S      0.03f
-#define BOBINA_QUENTE_C           60.0f
-#define BOBINA_FRIA_C             42.0f
+// ---------------- limite de uso da garra (relé K1) ----------------
+// Um eletroímã/solenoide não foi feito para ficar ligado o tempo todo. A task_atuadores
+// conta quanto tempo a garra ficou FECHADA numa JANELA DESLIZANTE de 60 s (60 "baldes"
+// de 1 s). Passou de LIMITE, a máquina entra em DESCANSO e recusa fichas; volta quando
+// o uso cai para LIBERA (sobra espaço para mais uma jogada, que fecha a garra ~3,1 s).
+// Na prática: 3 jogadas rápidas seguidas pedem uma pausa.
+#define USO_JANELA_S              60
+#define USO_LIMITE_MS             9000   // no máximo 9 s de garra fechada por minuto
+#define USO_LIBERA_MS             6500   // histerese: só libera abaixo disso
 #define TEMP_PADRAO_C             25     // usada enquanto o DHT11 não respondeu
 
 // ---------------- botões e potenciômetro ----------------
 #define DEBOUNCE_MS               40
-#define BOTAO_LONGO_MS            1500   // BT1 segurado no standby: páginas de informação
-#define PAGINA_VOLTA_MS           20000  // páginas voltam sozinhas para a tela principal
+#define BOTAO_LONGO_MS            1500   // BT1 segurado no standby: MODO TESTE
+#define TESTE_VOLTA_MS            30000  // MODO TESTE sem botão por 30 s: volta ao standby
+#define TESTE_PASSO_MS            600    // duração de cada saída no teste das saídas
 #define POT_ESCALA                4096
 #define AMOSTRAS_ADC              16     // média de 16 leituras sem a maior e a menor
 
@@ -124,5 +124,5 @@ _Static_assert(LED_VERMELHO != LED_VERDE && LED_VERDE != LED_AZUL && LED_AZUL !=
                "cada cor precisa de um LED");
 _Static_assert(PELUCIAS_FACIL <= PELUCIAS_MAX && PELUCIAS_NORMAL <= PELUCIAS_MAX,
                "aumente PELUCIAS_MAX");
-_Static_assert(BOBINA_FRIA_C < BOBINA_QUENTE_C, "histerese da bobina invertida");
+_Static_assert(USO_LIBERA_MS < USO_LIMITE_MS, "histerese do limite de uso invertida");
 _Static_assert(AMOSTRAS_ADC > 2, "a media descarta 2 amostras");

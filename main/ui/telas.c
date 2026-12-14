@@ -10,9 +10,10 @@
  *              Ao apertar BT2 aparece o menu de nível por 4 s.
  *   RESULTADO  prêmio: confete, pelúcia grande pulando e pontos contando;
  *              derrota: garra vazia balançando no cabo
- *   RESFRIANDO garra soltando vapor e quanto falta para liberar
+ *   DESCANSO   garra balançando, uso no último minuto e quanto falta para liberar
+ *   TESTE      MODO TESTE do fliperama: saídas, entradas, FreeRTOS e placar
  *
- * Telas de texto (menu, páginas) usam a barra do topo (y 0..9) e o rodapé (y 54..63),
+ * Telas de texto (menu, teste) usam a barra do topo (y 0..9) e o rodapé (y 54..63),
  * onde os avisos rápidos aparecem invertidos.
  *
  * As telas do JOGO usam a tela inteira:
@@ -38,12 +39,6 @@
 #define TOPO_LINHA_Y     9
 #define CONTEUDO_Y       11
 #define RODAPE_LINHA_Y   54
-#define RODAPE_TEXTO_Y   56
-#define LINHA_PASSO      8
-#define COLUNA_TEXTO_X   32
-#define CARA_RAIO        12
-#define CARA_X           14
-#define CARA_Y           33
 
 // ---------------- campo (vista de cima) ----------------
 #define CAMPO_PX         64      // quadrado 64x64 no canto esquerdo
@@ -52,37 +47,38 @@
 #define PAINEL_X         68
 
 static int limitar(int v, int min, int max){ return v < min ? min : (v > max ? max : v); }
-static int linha_y(int n){ return CONTEUDO_Y + n * LINHA_PASSO; }
 static int campo_px(float v){ return CAMPO_BORDA + (int)(v * CAMPO_ESCALA / 100.0f + 0.5f); }
 
+// Letreiro do topo: faixa ACESA com o título apagado (como a marquise do fliperama)
+// e, à direita, a temperatura ambiente do DHT11 (ou o texto pedido).
 static void topo(const dados_compartilhados_t *s, const char *titulo, const char *direita){
-    char temp[16];
-    oled_texto(0, 0, titulo, 1, true);
+    char lado[16];
     if (direita == NULL) {
-        if (s->dht_valido) snprintf(temp, sizeof(temp), "%d" OLED_GRAU "C", s->temp_ambiente_c);
-        else               snprintf(temp, sizeof(temp), "--" OLED_GRAU "C");
-        direita = temp;
+        snprintf(lado, sizeof(lado), s->dht_valido ? "%d" OLED_GRAU "C" : "--" OLED_GRAU "C",
+                 s->temp_ambiente_c);
+        direita = lado;
     }
-    oled_texto(OLED_LARGURA - oled_texto_largura(direita, 1), 0, direita, 1, true);
-    oled_linha_h(0, TOPO_LINHA_Y, OLED_LARGURA, true);
+    oled_retangulo_cheio(0, 0, OLED_LARGURA, TOPO_LINHA_Y, true);
+    oled_texto(1, 1, titulo, 1, false);
+    oled_texto(OLED_LARGURA - 1 - oled_texto_largura(direita, 1), 1, direita, 1, false);
 }
 
 static bool tem_aviso(const dados_compartilhados_t *s){
-    return agora_ms() < s->aviso_ate_ms && s->aviso[0];
+    return s->aviso[0] != '\0' && agora_ms() < s->aviso_ate_ms;
 }
 
+// Aviso rápido: faixa acesa no rodapé com o texto apagado no meio
 static void faixa_aviso(const dados_compartilhados_t *s){
-    oled_retangulo_cheio(0, RODAPE_LINHA_Y, OLED_LARGURA, OLED_ALTURA - RODAPE_LINHA_Y, true);
-    oled_texto((OLED_LARGURA - oled_texto_largura(s->aviso, 1)) / 2, RODAPE_TEXTO_Y, s->aviso, 1, false);
+    int y = RODAPE_LINHA_Y;
+    oled_retangulo_cheio(0, y, OLED_LARGURA, OLED_ALTURA - y, true);
+    oled_texto_centralizado(y + 2, s->aviso, 1, false);
 }
 
+// Rodapé: o aviso, se houver; senão uma linha tracejada e a dica dos botões
 static void rodape(const dados_compartilhados_t *s, const char *dica){
-    if (tem_aviso(s)) {
-        faixa_aviso(s);
-        return;
-    }
-    oled_linha_h(0, RODAPE_LINHA_Y, OLED_LARGURA, true);
-    if (dica && dica[0]) oled_texto_centralizado(RODAPE_TEXTO_Y, dica, 1, true);
+    if (tem_aviso(s)) { faixa_aviso(s); return; }
+    for (int x = 0; x < OLED_LARGURA; x += 4) oled_linha_h(x, RODAPE_LINHA_Y, 2, true);
+    if (dica != NULL && *dica) oled_texto_centralizado(RODAPE_LINHA_Y + 2, dica, 1, true);
 }
 
 // Texto invertido (caixa acesa com letra apagada)
@@ -412,93 +408,135 @@ static void tela_resultado(const dados_compartilhados_t *s, uint32_t quadro){
     rodape(s, "BT1/BT2: continuar");
 }
 
-// ---------------- resfriando (proteção térmica) ----------------
+// ---------------- descanso (limite de uso da garra) ----------------
 
-static void tela_resfriando(const dados_compartilhados_t *s, uint32_t quadro){
+static void tela_descanso(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[32];
-    topo(s, "GARRA ESFRIANDO", NULL);
+    topo(s, "GARRA EM PAUSA", NULL);
 
-    // Garra parada soltando vapor
-    oled_linha_v(30, TOPO_LINHA_Y + 1, 23, true);
-    desenho_garra_lado(30, 33, 20);
-    desenho_vapor(6, 50, quadro);                       // vapor subindo da garra quente
+    // Garra parada, aberta, balançando devagar no cabo
+    int dx = (int)lroundf(2.0f * sinf((float)quadro * 0.15f));
+    oled_linha(20, TOPO_LINHA_Y + 1, 20 + dx, 30, true);
+    desenho_garra_lado(20 + dx, 30, 90);
 
-    snprintf(txt, sizeof(txt), "~%.0f" OLED_GRAU "C", s->bobina_c);
-    oled_texto(44, 13, txt, 2, true);
+    snprintf(txt, sizeof(txt), "%ds", s->libera_em_s);
+    oled_texto(44, 12, txt, 2, true);
+    oled_texto(44, 29, "para liberar", 1, true);
 
-    // Quanto falta: T(t) = Ta + (T0 - Ta) e^(-k t)  =>  t = ln((T0 - Ta)/(Tf - Ta)) / k
-    float amb = (float)s->temp_ambiente_c;
-    if (s->bobina_c > BOBINA_FRIA_C && BOBINA_FRIA_C > amb) {
-        int falta = (int)(logf((s->bobina_c - amb) / (BOBINA_FRIA_C - amb)) / BOBINA_RESFRIA_POR_S + 0.5f);
-        snprintf(txt, sizeof(txt), "libera em ~%ds", falta);
-    } else {
-        snprintf(txt, sizeof(txt), "libera <%.0f" OLED_GRAU "C", (double)BOBINA_FRIA_C);
-    }
-    oled_texto(44, 32, txt, 1, true);
-    int pct = (int)((BOBINA_QUENTE_C - s->bobina_c) * 100 / (BOBINA_QUENTE_C - BOBINA_FRIA_C));
-    desenho_barra(44, 42, OLED_LARGURA - 44, 7, pct);
+    // Uso no último minuto: barra de 0 até o limite
+    snprintf(txt, sizeof(txt), "uso %.1fs de %ds", s->garra_uso_ms / 1000.0f, USO_LIMITE_MS / 1000);
+    oled_texto(44, 38, txt, 1, true);
+    desenho_barra(44, 47, OLED_LARGURA - 44, 6, (int)(s->garra_uso_ms * 100 / USO_LIMITE_MS));
     rodape(s, "BT2 troca nivel");
 }
 
-// ---------------- páginas de informação (BT1 segurado no standby) ----------------
+// ---------------- MODO TESTE (BT1 segurado no standby) ----------------
+// Igual ao "service mode" das máquinas de fliperama: o técnico confere cada peça.
 
-static void topo_pagina(const dados_compartilhados_t *s, const char *titulo, pagina_t pagina){
-    char num[16];
-    snprintf(num, sizeof(num), "%d/%d", pagina, PAG_QTD - 1);
+static int teste_y(int n){ return CONTEUDO_Y + 1 + n * 8; }
+
+static void topo_teste(const dados_compartilhados_t *s, const char *titulo){
+    char num[8];
+    snprintf(num, sizeof(num), "%d/%d", s->teste_item + 1, TESTE_QTD);
     topo(s, titulo, num);
 }
 
-static void pagina_recordes(const dados_compartilhados_t *s){
-    char txt[40];
-    const recordes_t *r = &s->recordes;
-    topo_pagina(s, "RECORDES (NVS)", PAG_RECORDES);
-    icone_trofeu(0, linha_y(0));
-    snprintf(txt, sizeof(txt), "Melhor: %lu pts", (unsigned long)r->melhor_pontos);
-    oled_texto(10, linha_y(0), txt, 1, true);
-    snprintf(txt, sizeof(txt), "  no nivel %s", r->melhor_pontos ? jogo_nome_dificuldade((dificuldade_t)r->melhor_dificuldade) : "-");
-    oled_texto(0, linha_y(1), txt, 1, true);
-    snprintf(txt, sizeof(txt), "Partidas: %lu", (unsigned long)r->partidas);
-    oled_texto(0, linha_y(2), txt, 1, true);
-    snprintf(txt, sizeof(txt), "Premios:  %lu (%lu%%)", (unsigned long)r->premios,
-             (unsigned long)(r->partidas ? r->premios * 100 / r->partidas : 0));
-    oled_texto(0, linha_y(3), txt, 1, true);
-    oled_texto(0, linha_y(4), "Salvo mesmo deslig.", 1, true);
-    rodape(s, "BT1 1,5s: proxima >");
+// Caixinha 6x7: cheia = ativo agora
+static void caixa(int x, int y, bool ativo){
+    if (ativo) oled_retangulo_cheio(x, y, 6, 7, true);
+    else       oled_retangulo(x, y, 6, 7, true);
 }
 
-static void pagina_sensores(const dados_compartilhados_t *s){
-    char txt[40];
-    topo_pagina(s, "SENSORES", PAG_SENSORES);
-    if (s->dht_valido) snprintf(txt, sizeof(txt), "DHT11 %d" OLED_GRAU "C  %d%% UR", s->temp_ambiente_c, s->umidade_pct);
-    else               snprintf(txt, sizeof(txt), "DHT11 falhas: %lu", (unsigned long)s->dht_falhas);
-    oled_texto(0, linha_y(0), txt, 1, true);
-    icone_vento(0, linha_y(1));
-    snprintf(txt, sizeof(txt), "base %.0f%% sopro>%.0f%%", s->umidade_base, s->umidade_base + SOPRO_LIMIAR_UR);
-    oled_texto(9, linha_y(1), txt, 1, true);
-    snprintf(txt, sizeof(txt), "Bobina ~%.1f" OLED_GRAU "C %s", s->bobina_c, s->bobina_quente ? "QUENTE" : "ok");
-    oled_texto(0, linha_y(2), txt, 1, true);
-    snprintf(txt, sizeof(txt), "POT %d%% (ADC %d)", s->pot_pct, s->pot_bruto);
-    oled_texto(0, linha_y(3), txt, 1, true);
-    snprintf(txt, sizeof(txt), "Motor %d%% Rele %s", s->motor_pct, s->rele_ligado ? "ON" : "OFF");
-    oled_texto(0, linha_y(4), txt, 1, true);
-    rodape(s, "BT1 1,5s: proxima >");
+// Uma linha "[x] NOME  detalhe"
+static void linha_teste(int n, bool ativo, const char *nome, const char *detalhe){
+    int y = teste_y(n);
+    caixa(0, y, ativo);
+    oled_texto(9, y, nome, 1, true);
+    if (detalhe) oled_texto(OLED_LARGURA - oled_texto_largura(detalhe, 1), y, detalhe, 1, true);
 }
 
-static void pagina_rtos(const dados_compartilhados_t *s){
+static void teste_saidas(const dados_compartilhados_t *s){
+    char txt[16];
+    topo_teste(s, "TESTE: SAIDAS");
+    int p = s->teste_passo;
+    int y = teste_y(0);                                  // os 3 LEDs numa linha só
+    oled_texto(0, y, "LEDs", 1, true);
+    static const char *cor[3] = { "R", "G", "B" };
+    for (int i = 0; i < 3; i++) {
+        caixa(40 + i * 18, y, p == i);
+        oled_texto(48 + i * 18, y, cor[i], 1, true);
+    }
+    linha_teste(1, p == 3, "Buzzer", "GPIO13");
+    linha_teste(2, p == 4, "Rele K1", s->rele_ligado ? "LIGADO" : "GPIO19");
+    snprintf(txt, sizeof(txt), "%d%%", s->motor_pct);
+    linha_teste(3, p == 5, "Motor J5", p == 5 ? txt : "GPIO32");
+    oled_texto(0, teste_y(4), p < 0 ? "BT2 = testar tudo" : "uma saida por vez", 1, true);
+    rodape(s, "BT1 prox  1,5s sai");
+}
+
+static void teste_entradas(const dados_compartilhados_t *s){
+    char txt[32];
+    topo_teste(s, "TESTE: ENTRADAS");
+    int y = teste_y(0);                                  // botões e DIP numa linha
+    caixa(0, y, s->bt1_apertado);  oled_texto(9, y, "BT1", 1, true);
+    caixa(36, y, s->bt2_apertado); oled_texto(45, y, "BT2", 1, true);
+    caixa(72, y, s->chave_dip);    oled_texto(81, y, "DIP", 1, true);
+    snprintf(txt, sizeof(txt), "POT%3d%%", s->pot_pct);
+    oled_texto(0, teste_y(1), txt, 1, true);
+    desenho_barra(46, teste_y(1), OLED_LARGURA - 46, 7, s->pot_pct);
+    if (s->dht_valido) snprintf(txt, sizeof(txt), "DHT %d" OLED_GRAU "C %d%% base %.0f", s->temp_ambiente_c,
+                                s->umidade_pct, s->umidade_base);
+    else               snprintf(txt, sizeof(txt), "DHT falhas: %lu", (unsigned long)s->dht_falhas);
+    oled_texto(0, teste_y(2), txt, 1, true);
+    icone_vento(0, teste_y(3));
+    desenho_barra(9, teste_y(3), OLED_LARGURA - 9, 7, s->forca_sopro_pct);
+    oled_texto(0, teste_y(4), "sopre: a barra enche", 1, true);
+    rodape(s, "BT1 prox  1,5s sai");
+}
+
+static void teste_rtos(const dados_compartilhados_t *s){
     char txt[40];
-    topo_pagina(s, "FreeRTOS", PAG_RTOS);
-    snprintf(txt, sizeof(txt), "Tasks rodando: %u", (unsigned)uxTaskGetNumberOfTasks());
-    oled_texto(0, linha_y(0), txt, 1, true);
-    snprintf(txt, sizeof(txt), "Memoria livre: %luKB", (unsigned long)(esp_get_free_heap_size() / 1024));
-    oled_texto(0, linha_y(1), txt, 1, true);
+    topo_teste(s, "TESTE: FreeRTOS");
+    snprintf(txt, sizeof(txt), "Tasks no chip: %u", (unsigned)uxTaskGetNumberOfTasks());
+    oled_texto(0, teste_y(0), txt, 1, true);
+    oled_texto(0, teste_y(1), " (7 do jogo+sistema)", 1, true);
+    snprintf(txt, sizeof(txt), "Memoria livre %luKB", (unsigned long)(esp_get_free_heap_size() / 1024));
+    oled_texto(0, teste_y(2), txt, 1, true);
     int seg = (int)(agora_ms() / 1000);
-    snprintf(txt, sizeof(txt), "Placa ligada %02d:%02d:%02d", seg / 3600, (seg / 60) % 60, seg % 60);
-    oled_texto(0, linha_y(2), txt, 1, true);
+    snprintf(txt, sizeof(txt), "Ligada %02d:%02d:%02d", seg / 3600, (seg / 60) % 60, seg % 60);
+    oled_texto(0, teste_y(3), txt, 1, true);
     snprintf(txt, sizeof(txt), "UART tx %lu cmd %lu", (unsigned long)s->uart_linhas_enviadas,
              (unsigned long)s->uart_comandos);
-    oled_texto(0, linha_y(3), txt, 1, true);
-    oled_texto(0, linha_y(4), "Mutex+3 filas+semaf.", 1, true);
-    rodape(s, "BT1 1,5s: volta");
+    oled_texto(0, teste_y(4), txt, 1, true);
+    rodape(s, "BT1 prox  1,5s sai");
+}
+
+static void teste_placar(const dados_compartilhados_t *s){
+    char txt[40];
+    const recordes_t *r = &s->recordes;
+    topo_teste(s, "TESTE: PLACAR NVS");
+    icone_trofeu(0, teste_y(0));
+    snprintf(txt, sizeof(txt), "Melhor: %lu pts", (unsigned long)r->melhor_pontos);
+    oled_texto(10, teste_y(0), txt, 1, true);
+    snprintf(txt, sizeof(txt), "  no nivel %s", r->melhor_pontos ? jogo_nome_dificuldade((dificuldade_t)r->melhor_dificuldade) : "-");
+    oled_texto(0, teste_y(1), txt, 1, true);
+    snprintf(txt, sizeof(txt), "Partidas: %lu", (unsigned long)r->partidas);
+    oled_texto(0, teste_y(2), txt, 1, true);
+    snprintf(txt, sizeof(txt), "Premios:  %lu (%lu%%)", (unsigned long)r->premios,
+             (unsigned long)(r->partidas ? r->premios * 100 / r->partidas : 0));
+    oled_texto(0, teste_y(3), txt, 1, true);
+    snprintf(txt, sizeof(txt), "Garra %.1fs/min", s->garra_uso_ms / 1000.0f);
+    oled_texto(0, teste_y(4), txt, 1, true);
+    rodape(s, "BT1 prox  1,5s sai");
+}
+
+static void tela_teste(const dados_compartilhados_t *s){
+    switch (s->teste_item) {
+    case TESTE_SAIDAS:   teste_saidas(s); break;
+    case TESTE_ENTRADAS: teste_entradas(s); break;
+    case TESTE_RTOS:     teste_rtos(s); break;
+    default:             teste_placar(s); break;
+    }
 }
 
 // ---------------- ponto de entrada ----------------
@@ -510,14 +548,8 @@ void telas_desenhar(const dados_compartilhados_t *s, uint32_t quadro){
     case ESTADO_JOGANDO:    tela_jogando(s, quadro); break;
     case ESTADO_GARRA:      tela_garra(s, quadro); break;
     case ESTADO_RESULTADO:  tela_resultado(s, quadro); break;
-    case ESTADO_RESFRIANDO: tela_resfriando(s, quadro); break;
-    case ESTADO_STANDBY:
-        switch (s->pagina) {
-        case PAG_RECORDES: pagina_recordes(s); break;
-        case PAG_SENSORES: pagina_sensores(s); break;
-        case PAG_RTOS:     pagina_rtos(s); break;
-        default:           tela_standby(s, quadro); break;
-        }
-        break;
+    case ESTADO_DESCANSO:   tela_descanso(s, quadro); break;
+    case ESTADO_TESTE:      tela_teste(s); break;
+    case ESTADO_STANDBY:    tela_standby(s, quadro); break;
     }
 }

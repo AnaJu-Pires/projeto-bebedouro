@@ -13,11 +13,13 @@
  *              mais rápido perto da pelúcia, aceso fixo quando aquele eixo está na margem (no turbo o radar fica "nervoso": pisca no dobro da velocidade)
  *   GARRA      descendo/subindo: corrida de LEDs | fechando: todos acesos
  *   RESULTADO  prêmio: festa (todos piscando) | derrota: vermelho piscando devagar
- *   RESFRIANDO vermelho "respirando" (bobina quente)
+ *   DESCANSO   vermelho "respirando" (garra passou do limite de uso)
+ *   TESTE      teste das saídas: vermelho, verde e azul, um de cada vez
  *   DESLIGADO  tudo apagado
  *
- * Buzzer: é ATIVO (tom fixo, não toca notas). As músicas do original viraram RITMOS
- * de bipes. Os pedidos chegam pela fila_sons e são tocados um de cada vez.
+ * Buzzer: é ATIVO (tom fixo, não toca notas). As músicas do original viraram
+ * PARTITURAS de texto ('x' = liga, '.' = desliga, 30 ms cada). Os pedidos chegam pela
+ * fila_sons e são tocados um de cada vez.
  * Obs.: o buzzer é 5 V e só toca com a fonte de bancada ligada (não pelo USB).
  */
 #include <stdbool.h>
@@ -30,65 +32,53 @@
 #include "jogo.h"
 #include "placa.h"
 
-// ---------------- ritmos do buzzer ----------------
-typedef struct { uint16_t ligado_ms, desligado_ms; } bipe_t;
-typedef struct { const bipe_t *bipes; int qtd; } ritmo_t;
+// ---------------- buzzer: "partituras" ----------------
+// O buzzer é ATIVO: só liga e desliga. Cada som é uma PARTITURA em texto, em que cada
+// caractere vale um "tempo" de PASSO_SOM_MS:
+//     'x' = buzzer ligado     '.' = buzzer desligado
+// Ex.: "xx..xx" = bipe de 60 ms, pausa de 60 ms, bipe de 60 ms. Fica fácil de ler e de
+// mudar, e o tocador anda um caractere por vez, sem vTaskDelay.
+#define PASSO_SOM_MS 30
 
-#define RITMO(...) { .bipes = (const bipe_t[]){ __VA_ARGS__ }, \
-                     .qtd = sizeof((const bipe_t[]){ __VA_ARGS__ }) / sizeof(bipe_t) }
-
-static const ritmo_t ritmos[SOM_QTD] = {
-    [SOM_CLIQUE]         = RITMO({60, 0}),
-    [SOM_LIGAR]          = RITMO({60, 60}, {60, 60}, {150, 0}),
-    [SOM_DESLIGAR]       = RITMO({150, 60}, {60, 0}),
-    [SOM_FICHA]          = RITMO({100, 50}, {300, 0}),                 // igual ao original
-    [SOM_TIC]            = RITMO({40, 0}),
-    [SOM_TEMPO_ESGOTADO] = RITMO({400, 100}, {400, 0}),
-    [SOM_GARRA]          = RITMO({70, 80}, {70, 80}, {70, 80}, {70, 0}),
-    [SOM_PEGOU]          = RITMO({45, 45}, {45, 45}, {45, 45}, {45, 0}),
-    [SOM_ESCORREGOU]     = RITMO({500, 0}),
-    [SOM_VITORIA]        = RITMO({150, 150}, {150, 150}, {150, 150}, {150, 150}, {400, 0}),
-    [SOM_DERROTA]        = RITMO({300, 100}, {300, 100}, {300, 100}, {600, 0}),
-    [SOM_RECORDE]        = RITMO({80, 60}, {80, 60}, {80, 60}, {80, 60}, {80, 60},
-                                 {80, 60}, {500, 0}),
-    [SOM_TURBO]          = RITMO({30, 30}, {30, 30}, {30, 30}, {30, 30}, {30, 30}, {200, 0}),
-    [SOM_NEGADO]         = RITMO({250, 0}),
+static const char *const partituras[SOM_QTD] = {
+    [SOM_CLIQUE]         = "xx",
+    [SOM_LIGAR]          = "xx..xx..xxxxx",
+    [SOM_DESLIGAR]       = "xxxxx..xx",
+    [SOM_FICHA]          = "xxx..xxxxxxxxxx",                       // a ficha caindo
+    [SOM_TIC]            = "x",
+    [SOM_TEMPO_ESGOTADO] = "xxxxxxxxxxxxx...xxxxxxxxxxxxx",
+    [SOM_GARRA]          = "xx..xx..xx..xx",                        // motor descendo
+    [SOM_PEGOU]          = "x.x.x.x",
+    [SOM_ESCORREGOU]     = "xxxxxxxxxxxxxxxxx",
+    [SOM_VITORIA]        = "xxxxx.....xxxxx.....xxxxx.....xxxxx.....xxxxxxxxxxxxx",
+    [SOM_DERROTA]        = "xxxxxxxxxx...xxxxxxxxxx...xxxxxxxxxx...xxxxxxxxxxxxxxxxxxxx",
+    [SOM_RECORDE]        = "xxx..xxx..xxx..xxx..xxx..xxx..xxxxxxxxxxxxxxxxx",
+    [SOM_TURBO]          = "x.x.x.x.x.xxxxxxx",
+    [SOM_NEGADO]         = "xxxxxxxx",
 };
 
 typedef struct {
-    const ritmo_t *ritmo;   // NULL = buzzer livre
-    int            indice;
-    bool           ligado;
-    int64_t        proximo_ms;
+    const char *nota;       // caractere atual da partitura (NULL = buzzer livre)
+    int64_t     proximo_ms; // quando avançar
 } tocador_t;
 
 static void tocador_passo(tocador_t *t, int64_t agora, uint32_t pausa_ms)
 {
-    if (t->ritmo == NULL) {
+    if (agora < t->proximo_ms) return;
+    if (t->nota == NULL) {                              // livre: pega o próximo pedido
         som_t som;
         if (xQueueReceive(fila_sons, &som, 0) != pdTRUE || som >= SOM_QTD) return;
-        t->ritmo = &ritmos[som];
-        t->indice = 0;
-        t->ligado = true;
-        buzzer_definir(true);
-        t->proximo_ms = agora + t->ritmo->bipes[0].ligado_ms;
+        t->nota = partituras[som];
+    }
+    if (*t->nota == '\0') {                            // fim da partitura
+        buzzer_definir(false);
+        t->nota = NULL;
+        t->proximo_ms = agora + pausa_ms;               // respiro entre dois sons
         return;
     }
-    if (agora < t->proximo_ms) return;
-
-    const bipe_t *b = &t->ritmo->bipes[t->indice];
-    if (t->ligado) {                                  // fim do bipe: silêncio
-        buzzer_definir(false);
-        t->ligado = false;
-        bool ultimo = t->indice == t->ritmo->qtd - 1;
-        t->proximo_ms = agora + (ultimo ? pausa_ms : b->desligado_ms);
-    } else if (++t->indice < t->ritmo->qtd) {         // próximo bipe
-        buzzer_definir(true);
-        t->ligado = true;
-        t->proximo_ms = agora + t->ritmo->bipes[t->indice].ligado_ms;
-    } else {
-        t->ritmo = NULL;                              // acabou o ritmo
-    }
+    buzzer_definir(*t->nota == 'x');
+    t->nota++;
+    t->proximo_ms = agora + PASSO_SOM_MS;
 }
 
 // ---------------- LEDs ----------------
@@ -159,8 +149,12 @@ static void atualizar_leds(const dados_compartilhados_t *s, int64_t agora, bool 
         }
         break;
 
-    case ESTADO_RESFRIANDO:
+    case ESTADO_DESCANSO:
         leds((agora % 1000) < 150, false, false);       // vermelho "respirando"
+        break;
+
+    case ESTADO_TESTE:                                  // teste das saídas: um LED por vez
+        leds(s->teste_passo == 0, s->teste_passo == 1, s->teste_passo == 2);
         break;
     }
 }

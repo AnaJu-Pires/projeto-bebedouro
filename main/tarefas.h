@@ -56,10 +56,8 @@ typedef struct {
 typedef struct {
     uint32_t periodo_ms;
     int      passo_rampa_pct;     // quanto o PWM sobe/desce por período (partida suave)
-    float    aquece_c_por_s;      // modelo térmico da bobina
-    float    resfria_por_s;
-    float    quente_c;
-    float    fria_c;
+    uint32_t limite_uso_ms;       // garra fechada no máximo isso por janela de 60 s
+    uint32_t libera_uso_ms;       // histerese: sai do descanso abaixo disso
 } params_atuadores_t;
 
 typedef struct {

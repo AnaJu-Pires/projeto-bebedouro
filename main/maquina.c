@@ -24,12 +24,11 @@ void criar_recursos_rtos(void)
 {
     memset(&sistema, 0, sizeof(sistema));
     sistema.estado          = ESTADO_DESLIGADO;
-    sistema.pagina          = PAG_PRINCIPAL;
+    sistema.teste_passo     = -1;
     sistema.dificuldade     = DIF_FACIL;
     sistema.garra_x         = 50;
     sistema.garra_y         = 50;
     sistema.temp_ambiente_c = TEMP_PADRAO_C;
-    sistema.bobina_c        = TEMP_PADRAO_C;   // bobina começa na temperatura ambiente
     sistema.mais_perto      = -1;
 
     mutex_sistema = xSemaphoreCreateMutex();
@@ -81,7 +80,7 @@ void rotina_desligamento_sistema(void)
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);
     sistema.estado           = ESTADO_DESLIGADO;
     sistema.estado_desde_ms  = agora_ms();
-    sistema.pagina           = PAG_PRINCIPAL;
+    sistema.teste_passo      = -1;
     sistema.motor_pedido_pct = 0;
     sistema.garra_fechada    = false;
     sistema.motor_pct        = 0;
@@ -107,7 +106,6 @@ void rotina_ligamento_sistema(void)
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);
     sistema.estado          = ESTADO_STANDBY;
     sistema.estado_desde_ms = agora_ms();
-    sistema.pagina          = PAG_PRINCIPAL;
     xSemaphoreGive(mutex_sistema);
 
     for (size_t i = 0; i < QTD_OPERACIONAIS; i++) {
@@ -119,7 +117,7 @@ void rotina_ligamento_sistema(void)
 const char *estado_nome(estado_sistema_t estado)
 {
     static const char *nomes[] = { "DESLIGADO", "STANDBY", "JOGANDO", "GARRA", "RESULTADO",
-                                   "RESFRIANDO" };
+                                   "DESCANSO", "TESTE" };
     return nomes[estado];
 }
 

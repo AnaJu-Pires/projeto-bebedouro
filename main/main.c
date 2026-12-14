@@ -8,7 +8,7 @@
  * Como se joga (o mesmo do original, com o que a placa acrescenta):
  *   DIP     liga/desliga a máquina
  *   STANDBY BT2 troca a dificuldade (LED verde/azul/vermelho), BT1 = "ficha" (começa)
- *           BT1 segurado 1,5 s = páginas: recordes, sensores, RTOS
+ *           BT1 segurado 1,5 s = MODO TESTE do fliperama (saídas, entradas, RTOS, placar)
  *   JOGANDO POT = joystick: meio parado, girar anda (mais giro = mais rápido),
  *           BT1 troca o eixo X/Y, BT2 desce a garra. 30 s (45 s no difícil); depois desce sozinha.
  *           FÁCIL/NORMAL: pelúcias visíveis no OLED, LED verde = turbo ativo.
@@ -72,10 +72,8 @@ static params_ambiente_t config_task_ambiente = {
 static params_atuadores_t config_task_atuadores = {
     .periodo_ms      = 20,
     .passo_rampa_pct = MOTOR_RAMPA_PCT_POR_PASSO,
-    .aquece_c_por_s  = BOBINA_AQUECE_C_POR_S,
-    .resfria_por_s   = BOBINA_RESFRIA_POR_S,
-    .quente_c        = BOBINA_QUENTE_C,
-    .fria_c          = BOBINA_FRIA_C,
+    .limite_uso_ms   = USO_LIMITE_MS,
+    .libera_uso_ms   = USO_LIBERA_MS,
 };
 
 static params_sinalizacao_t config_task_sinalizacao = {
@@ -114,7 +112,7 @@ void app_main(void)
     printf("\n=============================================\n");
     printf(" MAQUINA DE PELUCIA RTOS - PLACA GRUSEMB\n");
     printf(" DIP: liga/desliga\n");
-    printf(" Standby: BT2 dificuldade | BT1 ficha | BT1 1,5 s paginas\n");
+    printf(" Standby: BT2 dificuldade | BT1 ficha | BT1 1,5 s MODO TESTE\n");
     printf(" Jogando: POT joystick (meio = parado) | BT1 troca eixo | BT2 desce a garra\n");
     printf(" Sopre no DHT11 durante a partida: GARRA TURBO\n");
     printf("=============================================\n");

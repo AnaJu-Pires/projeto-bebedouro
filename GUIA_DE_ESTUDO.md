@@ -18,16 +18,16 @@ O resumo técnico está em `EXPLICACAO_PROJETO.md`. As telas do OLED estão em
 
 | Peça | Função no jogo | De onde veio |
 |---|---|---|
-| **BT1** (GPIO23) | Standby: põe a **ficha**. Partida: **troca o eixo** X/Y. Segurado 1,5 s: páginas | Projeto do Lucas (+ páginas) |
+| **BT1** (GPIO23) | Standby: põe a **ficha**. Partida: **troca o eixo** X/Y. Segurado 1,5 s: **MODO TESTE** | Projeto do Lucas (+ MODO TESTE) |
 | **BT2** (GPIO18) | Standby: **troca o nível**. Partida: **desce a garra** | Projeto do Lucas |
 | **POT** (GPIO34) | **Joystick**: meio = parada, girar = anda, mais giro = mais rápido | Lucas usava como posição; aqui virou velocidade |
 | **LED vermelho** (GPIO26) | Standby: nível difícil. Partida: eixo X ativo | Lucas (cores adaptadas) |
 | **LED verde** (GPIO27) | Standby: nível fácil. Partida: **radar** no difícil, **turbo** no fácil/normal | Radar é do Lucas |
 | **LED azul** (GPIO14) | Standby: nível normal. Partida: eixo Y ativo | Novo |
-| **Buzzer ativo** (GPIO13) | Ritmos de bipes: ficha, tic-tac, garra, prêmio, recorde, turbo | Lucas tocava notas (buzzer passivo) |
+| **Buzzer ativo** (GPIO13) | Partituras de bipes: ficha, tic-tac, garra, prêmio, recorde, turbo | Lucas tocava notas (buzzer passivo) |
 | **Chave DIP** (GPIO4) | Liga e desliga a máquina | Novo |
-| **DHT11** (GPIO25) | **Soprar = GARRA TURBO** e temperatura ambiente para a proteção térmica | Novo |
-| **Relé K1** (GPIO19) | **Garra**: liga = fecha (eletroímã/solenoide) | Novo |
+| **DHT11** (GPIO25) | **Soprar = GARRA TURBO**; mostra temperatura e umidade | Novo |
+| **Relé K1** (GPIO19) | **Garra**: liga = fecha (eletroímã/solenoide), no máximo 9 s por minuto | Novo |
 | **PWM no J5** (GPIO32) | **Motor** do carrinho e do guincho, com rampa | Novo |
 | **OLED** (I2C 21/22) | Campo visto de cima, garra de lado, revelação, prêmio, telas de fliperama | Novo |
 | **UART J4** (17/16) | Comandos de texto e telemetria CSV | Novo |
@@ -107,7 +107,7 @@ Cada clique passa para o próximo nível e o menu de nível aparece por 4 s: tr�
 
 ### Passo 6. BT1 no standby: a ficha
 
-- Se a bobina da garra estiver quente, a ficha é **recusada** ("GARRA ESFRIANDO").
+- Se a garra passou do limite de uso no último minuto, a ficha é **recusada** ("GARRA DESCANSANDO").
 - Senão, `comecar_partida()` sorteia as pelúcias (`esp_random`, o gerador de números
   aleatórios por hardware), põe a garra no canto da saída (0, 0), zera o relógio e toca o
   som da ficha.
@@ -116,7 +116,7 @@ Cada clique passa para o próximo nível e o menu de nível aparece por 4 s: tr�
 ### Passo 7. Mover a garra com o POT (joystick)
 
 A cada 50 ms a `task_entradas` lê o POT com o **filtro de média aparada**: 16 leituras do
-ADC, joga fora a maior e a menor e tira a média das 14 que sobram. Depois converte para
+ADC, **ordena**, joga fora as duas pontas (a menor e a maior) e tira a média das 14 do meio. Depois converte para
 0 a 100 %.
 
 A cada 20 ms a `task_jogo` transforma esse valor em **velocidade**:
@@ -214,25 +214,32 @@ O sorteio de escorregar é feito no fechamento, mas só aparece na subida: dá s
 - Os recordes são gravados na **NVS** fora do mutex. Depois de 6,5 s, ou com qualquer
   botão, volta para o standby.
 
-### Passo 13. Proteção térmica da bobina
+### Passo 13. Limite de uso da garra
 
-Não existe sensor na bobina do relé, então a temperatura é **estimada** pela lei de
-Newton do resfriamento (modelo de 1ª ordem), partindo da temperatura ambiente do DHT11:
+Um eletroímã não foi feito para ficar ligado o tempo todo. A `task_atuadores` conta quanto
+tempo a garra ficou **fechada no último minuto** com uma **janela deslizante**: um vetor de
+60 "baldes", um por segundo (buffer circular).
 
-```
-T_final = T_amb + (6,0 / 0,03) × relé         (para onde a bobina "quer ir")
-T = T_final + (T − T_final) × e^(−0,03 × dt)
-```
+- A cada 20 ms, com o relé ligado, soma 20 ms no balde do segundo atual.
+- A cada segundo novo, anda uma posição e **esvazia o balde mais velho**. A soma dos 60
+  baldes é o uso do último minuto.
+- Uso ≥ **9 s**: a máquina entra em **DESCANSO** ("GARRA EM PAUSA") e recusa fichas.
+- Uso ≤ **6,5 s**: libera de novo (histerese: sobra espaço para uma jogada, ~3,1 s).
+- O OLED mostra quanto falta, calculado tirando os baldes mais velhos até a soma cair
+  abaixo de 6,5 s. Na prática, 3 jogadas seguidas pedem uns 20 s de pausa.
 
-Acima de **60 °C** a máquina entra em **RESFRIANDO** e recusa fichas. Só libera abaixo de
-**42 °C** (histerese). O OLED mostra a garra soltando vapor, `~T` (o "~" indica
-estimativa) e quanto falta: `t = ln((T − T_amb) / (42 − T_amb)) / 0,03`. Na prática, umas
-3 partidas seguidas disparam a proteção, e ela esfria em ~30 s.
+### Passo 14. MODO TESTE (BT1 segurado 1,5 s no standby)
 
-### Passo 14. Páginas (BT1 segurado 1,5 s no standby)
+Como o "service mode" das máquinas de fliperama. BT1 clique passa de tela, BT1 segurado
+sai, e 30 s sem botão sai sozinho.
 
-Recordes (NVS), Sensores (DHT11, base do sopro, bobina, POT, motor, relé) e FreeRTOS
-(tasks, memória livre, tempo ligado, contadores da UART). Voltam sozinhas depois de 20 s.
+1. **SAÍDAS:** BT2 testa LED vermelho, verde, azul, buzzer, relé K1 e motor do J5, um por
+   vez (0,6 s cada). A caixinha da saída em teste acende.
+2. **ENTRADAS:** BT1, BT2 e DIP ao vivo, POT em barra, DHT11 e o medidor de sopro.
+3. **FreeRTOS:** tasks no chip, memória livre, tempo ligado e UART.
+4. **PLACAR:** recordes da NVS e uso da garra no último minuto.
+
+Na banca, abra o MODO TESTE antes de jogar: mostra cada periférico funcionando.
 
 ### Passo 15. DIP em OFF no meio da partida
 
@@ -243,7 +250,8 @@ máquina apagada. No monitor, a tabela de tasks mostra `task_atuadores SUSPENSA`
 
 Com um conversor USB-serial a 115200 8N1: `FICHA`, `NIVEL`, `EIXO`, `GARRA`, `SOPRO`,
 `ZERAR`, `STATUS`. A cada 1 s sai uma linha CSV (tempo, estado, nível, garra, distância,
-turbo, motor, relé, bobina, ambiente, umidade, recorde), pronta para plotar.
+turbo, motor, relé, uso da garra, ambiente, umidade, recorde), pronta para plotar.
+Comando errado responde com a tabela de comandos e a ajuda de cada um.
 
 ---
 
@@ -263,10 +271,10 @@ toca, o DHT11 é lido e o OLED anima, tudo ao mesmo tempo. Quando uma task está
 
 | Task | Grupo | Prio | Período | O que faz |
 |---|---|---|---|---|
-| `task_entradas` | ENTRADAS | 4 | 10 ms | botões e DIP com debounce; POT a cada 50 ms (média aparada) |
+| `task_entradas` | ENTRADAS | 4 | 10 ms | botões e DIP com filtro de contagem; POT a cada 50 ms (média aparada) |
 | `task_jogo` | DECISÃO | 3 | 20 ms ou evento | máquina de estados, joystick, sopro, relógio, fases da garra, pontos, NVS |
 | `task_ambiente` | SENSOR | 3 | 1 s | DHT11, bases, força e detecção do sopro |
-| `task_atuadores` | POTÊNCIA | 2 | 20 ms | rampa do motor, relé da garra, modelo térmico |
+| `task_atuadores` | POTÊNCIA | 2 | 20 ms | rampa do motor, relé da garra, limite de uso (janela de 60 s) |
 | `task_sinalizacao` | FEEDBACK | 2 | 10 ms | 3 LEDs e sequenciador do buzzer |
 | `task_display` | INTERFACE | 1 | ~80 ms ou semáforo | telas do OLED |
 | `task_comunicacao` | COMUNICAÇÃO | 1 | 50 ms | comandos e CSV no J4, estado e tabela no USB |
@@ -275,11 +283,11 @@ toca, o DHT11 é lido e o OLED anima, tudo ao mesmo tempo. Quando uma task está
 fica por último: se o OLED atrasar um quadro, o jogo não sente.
 
 **Agrupar por funcionalidade:** em vez de uma task por periférico (o bebedouro tinha 11),
-cada task é um **assunto**. A `task_atuadores` junta motor, relé e proteção térmica
+cada task é um **assunto**. A `task_atuadores` junta motor, relé e limite de uso
 (potência e segurança). A `task_sinalizacao` junta LEDs e buzzer (feedback). Menos tasks =
 menos pilhas na RAM e menos troca de contexto.
 
-**Tasks do sistema:** a página FreeRTOS mostra o total do chip. Na placa apareceram **11**:
+**Tasks do sistema:** a tela FreeRTOS do MODO TESTE mostra o total do chip. Na placa apareceram **11**:
 as 7 nossas + **4 do ESP-IDF**. As candidatas são `IDLE0` e `IDLE1` (uma por núcleo, roda
 quando ninguém mais está pronto), `ipc0` e `ipc1` (um núcleo pede ao outro para executar
 uma função) e `esp_timer` (callbacks do relógio de alta resolução). A tabela do monitor
@@ -350,7 +358,7 @@ pelo `mutex_sistema`.
 
 **Regra de ouro:** cada campo tem **uma task dona**, a única que escreve nele. Exemplos:
 `pot_pct` é da `task_entradas`; `garra_x`, `turbo` e `sopro_armado` são da `task_jogo`;
-`motor_pct`, `rele_ligado` e `bobina_c` são da `task_atuadores`. Os comentários em
+`motor_pct`, `rele_ligado` e `garra_uso_ms` são da `task_atuadores`. Os comentários em
 `maquina.h` dizem quem é dono de quê.
 
 Quem só lê e demora (display e monitor) faz uma **cópia** rápida:
@@ -428,8 +436,7 @@ xSemaphoreGive(mutex_sistema);
 - Só a task de **potência** é suspensa. Entradas (precisa ver a DIP voltar), jogo,
   ambiente, sinalização (toca o som de desligar), display e comunicação continuam.
 - Com a DIP em ON, `vTaskResume` retoma. A `task_atuadores` relê o estado físico da struct
-  e o modelo térmico usa a fórmula exata, que funciona com qualquer `dt`, mesmo depois de
-  ficar suspensa.
+  e a janela de uso esvazia os baldes dos segundos em que ficou suspensa.
 
 ### 3.10 `vTaskDelay` × `vTaskDelayUntil`
 
@@ -444,18 +451,19 @@ xSemaphoreGive(mutex_sistema);
 ### 3.11 O caminho completo de um clique no BT2 (descer a garra)
 
 1. Dedo aperta BT2: o GPIO18 vai a 0 (pull-up, botão para o GND).
-2. `task_entradas` (10 ms) vê a mudança; depois de 40 ms estável (debounce) e soltou
-   antes de 1,5 s: `enviar_evento(EVT_BT2_CLIQUE)` na `fila_eventos`.
+2. `task_entradas` (10 ms) lê o pino: o contador do filtro sobe 1 por leitura; com 4
+   leituras (40 ms) o botão vira "apertado". Quando volta a zero ("solto") sem ter
+   passado de 1,5 s: `enviar_evento(EVT_BT2_CLIQUE)` na `fila_eventos`.
 3. `task_jogo` acorda no `xQueueReceive`, pega o mutex e, no estado JOGANDO, chama
    `descer_garra()`: estado GARRA, fase DESCENDO, `tocar_som(SOM_GARRA)`.
-4. `tocar_som` põe `SOM_GARRA` na `fila_sons`; a `task_sinalizacao` toca o ritmo de bipes
+4. `tocar_som` põe `SOM_GARRA` na `fila_sons`; a `task_sinalizacao` toca a partitura `"xx..xx..xx..xx"`
    sem bloquear.
 5. A `task_jogo` dá `xSemaphoreGive(semaforo_tela)`: a `task_display` acorda e desenha a
    garra de lado.
 6. No passo de tempo a fase pede `motor_pedido_pct = 70`; a `task_atuadores` sobe o PWM do
    J5 em rampa (10 % a cada 20 ms).
 7. Na fase FECHANDO a `task_jogo` faz `garra_fechada = true`; a `task_atuadores` liga o
-   relé K1 (estala) e o modelo térmico começa a aquecer.
+   relé K1 (estala) e a janela de uso começa a contar o tempo de garra fechada.
 8. A `task_sinalizacao` acende os 3 LEDs no fechamento e faz a "corrida" de cores no
    resto.
 
@@ -587,7 +595,10 @@ andando devagar sozinha.
 
 **25. Como funcionam os botões?**
 Pull-up de 10 k na placa (e o interno também), apertado = 0. Varredura a cada 10 ms com
-40 ms de debounce, separando clique de pressão longa (1,5 s).
+um **filtro de contagem**: cada leitura "apertado" sobe um contador, cada "solto" desce.
+O botão só vira apertado quando o contador chega a 4 (40 ms) e só vira solto quando volta
+a 0. Um ressalto sobe e desce no meio e nunca chega nas pontas. Clique = soltou antes de
+1,5 s; segurou 1,5 s = pressão longa.
 
 **26. Por que não usaram interrupção nos botões, como o original?**
 A interrupção na borda não separa clique de pressão longa e sofre com o bounce. A
@@ -603,20 +614,21 @@ leva 200 ms de 0 a 100 %.
 
 **29. O J5 não tem nada ligado. Então o PWM não serve?**
 O sinal sai de verdade, mas sem carga não move nada. Na banca dá para ligar um motorzinho,
-ventoinha ou LED com resistor no J5 (com a fonte). O valor também aparece na página
-Sensores e no CSV.
+ventoinha ou LED com resistor no J5 (com a fonte). O MODO TESTE liga o J5 em 60 % e o
+valor aparece no CSV.
 
 **30. O relé é o quê no jogo?**
 A garra: um eletroímã ou solenoide que fecha quando o relé liga. Ele estala no fechamento
 e no soltar.
 
-**31. Como vocês sabem a temperatura da bobina sem sensor?**
-É estimada por um modelo de 1ª ordem (lei de Newton do resfriamento), partindo da
-temperatura ambiente do DHT11. Por isso o OLED mostra "~". É uma estimativa conservadora.
+**31. O que é o limite de uso da garra?**
+Um eletroímã não pode ficar ligado o tempo todo. A `task_atuadores` soma o tempo de garra
+fechada no último minuto numa **janela deslizante** (60 baldes de 1 s num buffer
+circular). Passou de 9 s, a máquina pausa e recusa fichas.
 
-**32. Por que histerese na proteção térmica (60 °C / 42 °C)?**
-Sem ela, a máquina ficaria liberando e bloqueando a cada fração de grau em volta do
-limite.
+**32. Por que histerese no limite (9 s para pausar, 6,5 s para liberar)?**
+Sem ela, a máquina liberaria e, na jogada seguinte, já bloquearia de novo. Com 6,5 s
+sempre sobra espaço para uma jogada inteira (~3,1 s de garra fechada).
 
 **33. Como o sopro é detectado?**
 O ar do pulmão é quente e úmido. Três sinais: a umidade subir rápido (3 pontos em 1 s),
@@ -659,7 +671,7 @@ placa). Então é USB e fonte juntos.
 ### Sobre o projeto
 
 **41. O que vocês mudaram em relação ao projeto do Lucas?**
-RTOS com 7 tasks, pinos da placa do Gabriel, botões ativos em 0 com debounce, buzzer
+RTOS com 7 tasks, pinos da placa do Gabriel, botões ativos em 0 com filtro de contagem, buzzer
 ativo, POT como joystick, fases da garra sem `delay`, e o uso de OLED, DHT11, relé, PWM,
 DIP, UART e NVS. E o projeto passou a compilar (o `SRCS` estava vazio).
 
@@ -685,8 +697,21 @@ Dá para testar no PC e explicar cada regra sozinha.
 Tudo em `main/config_pelucia.h`.
 
 **47. Quais as limitações?**
-Garra física simulada no OLED, temperatura da bobina estimada, DHT11 lento (1 leitura por
-segundo) e saturando acima de 90 %, e relé, buzzer e J5 dependem da fonte.
+Garra física simulada no OLED, limite de uso por tempo (não mede temperatura), DHT11 lento
+(1 leitura por segundo) e saturando acima de 90 %, e relé, buzzer e J5 dependem da fonte.
+
+**48. Esse código não é igual ao da cafeteira?**
+Não. A cafeteira tinha uma task por periférico, criada sem parâmetros; aqui são 7 tasks por
+funcionalidade, criadas por tabela com parâmetros e handles, com suspensão e task
+notification. Os botões usam filtro de contagem, o buzzer toca partituras sem bloquear, o
+relé tem limite de uso por janela deslizante (não é termostato), o DHT11 detecta sopro,
+o BT1 abre um MODO TESTE de fliperama e as regras estão em funções puras. Só os drivers
+do OLED e do DHT11 são os mesmos, porque a placa é a mesma.
+
+**49. Como vocês testam o hardware rapidinho?**
+Pelo MODO TESTE: BT1 segurado no standby. BT2 acende cada LED, toca o buzzer, estala o
+relé e liga o J5, um por vez; as outras telas mostram as entradas ao vivo, o FreeRTOS e o
+placar.
 
 ---
 
@@ -704,7 +729,7 @@ segundo) e saturando acima de 90 %, e relé, buzzer e J5 dependem da fonte.
 | botões, DIP e filtro do POT | `main/tasks/task_entradas.c` |
 | máquina de estados, sopro armado, fases da garra | `main/tasks/task_jogo.c` |
 | detecção de sopro (DHT11) | `main/tasks/task_ambiente.c` |
-| rampa, relé e modelo térmico | `main/tasks/task_atuadores.c` |
+| rampa, relé e limite de uso (janela deslizante) | `main/tasks/task_atuadores.c` |
 | LEDs e buzzer | `main/tasks/task_sinalizacao.c` |
 | OLED | `main/tasks/task_display.c`, `main/ui/telas.c`, `main/ui/desenhos.c` |
 | UART e monitor | `main/tasks/task_comunicacao.c` |
