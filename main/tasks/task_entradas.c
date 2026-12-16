@@ -1,26 +1,7 @@
-/*
- * task_entradas - grupo ENTRADAS: BT1 (SW1), BT2 (SW2), chave DIP (SW3) e potenciômetro (RV1)
- *
- * Periódica (params->periodo_ms = 10 ms), prioridade mais alta (4): nenhum clique se perde.
- *
- * Botões: debounce por tempo, sem vTaskDelay no meio. Cada ação vira um evento (struct)
- * na fila_eventos para a task_jogo:
- *   BT1 clique   -> EVT_BT1_CLIQUE   (standby: ficha | jogando: troca o eixo)
- *   BT1 segurado -> EVT_BT1_LONGO    (standby: entra no MODO TESTE; no teste: sai)
- *   BT2 clique   -> EVT_BT2_CLIQUE   (standby: dificuldade | jogando: desce a garra)
- *   DIP          -> EVT_DIP_LIGOU / EVT_DIP_DESLIGOU
- *
- * No projeto original os botões eram lidos por interrupção na borda de SUBIDA com
- * pull-down interno. Na placa do Gabriel os botões têm pull-up de 10 k e fecham para o
- * GND (apertado = 0), então aqui a lógica é invertida e a leitura é por varredura
- * (10 ms) com um FILTRO DE CONTAGEM (integrador): o botão só muda de estado depois de
- * 4 leituras seguidas iguais (40 ms). Isso também separa clique curto de pressão longa,
- * o que a ISR por borda não fazia.
- *
- * Potenciômetro: a cada params->pot_a_cada períodos (50 ms) lê 16 amostras do ADC1_CH6
- * (GPIO34), ORDENA, descarta as duas pontas (menor e maior) e faz a média das 14 do meio
- * (média aparada). O original fazia média móvel de 8.
- */
+// task_entradas - lê BT1, BT2, DIP (a cada 10 ms) e o POT (a cada 50 ms).
+// Prioridade mais alta (4) para não perder clique. Cada clique vira evento na fila_eventos.
+// Botão por varredura + filtro de contagem, não interrupção: o bounce geraria várias
+// interrupções e eu preciso medir quanto tempo ficou apertado (pressão longa de 1,5 s).
 #include <stdio.h>
 #include <stdbool.h>
 #include "freertos/FreeRTOS.h"
@@ -30,11 +11,8 @@
 #include "config_pelucia.h"
 #include "placa.h"
 
-// Filtro de CONTAGEM (integrador) para cada botão:
-//   a cada 10 ms, leu "apertado" -> contador sobe; leu "solto" -> contador desce.
-//   O estado só vira APERTADO quando o contador chega no topo (4 leituras = 40 ms)
-//   e só vira SOLTO quando volta a zero. Um ressalto (bounce) sobe e desce o contador
-//   no meio do caminho e nunca chega nas pontas, então não gera clique falso.
+// debounce: apertado -> contador sobe, solto -> desce. Só muda de estado quando chega
+// em 4 (40 ms) ou em 0. O bounce fica subindo e descendo no meio e não vira clique.
 typedef struct {
     bool  (*ler)(void);         // função da placa.c que lê o pino
     uint8_t contador;           // 0 .. topo
@@ -45,6 +23,7 @@ typedef struct {
 
 typedef enum { MUDOU_NADA = 0, MUDOU_APERTOU, MUDOU_SOLTOU } mudanca_t;
 
+// roda o filtro de um botão e diz se ele acabou de apertar ou de soltar
 static mudanca_t filtrar(filtro_botao_t *f, uint8_t topo)
 {
     if (f->ler()) { if (f->contador < topo) f->contador++; }
@@ -55,7 +34,7 @@ static mudanca_t filtrar(filtro_botao_t *f, uint8_t topo)
     return MUDOU_NADA;
 }
 
-// Botão de jogo: clique ao SOLTAR (se não foi longo) e longo ao completar o tempo
+// clique = soltou antes de 1,5 s; longo = segurou 1,5 s (sai ainda apertado)
 static void botao_de_jogo(filtro_botao_t *f, uint8_t topo, uint32_t ticks_longo,
                           tipo_evento_t clique, tipo_evento_t longo)
 {
@@ -67,13 +46,12 @@ static void botao_de_jogo(filtro_botao_t *f, uint8_t topo, uint32_t ticks_longo,
         enviar_evento(clique, ORIGEM_BOTOES);
     }
     if (f->apertado && ticks_longo > 0 && !f->longo_ja_saiu && ++f->ticks_apertado >= ticks_longo) {
-        f->longo_ja_saiu = true;                    // segurou: o evento sai ainda apertado
+        f->longo_ja_saiu = true;
         enviar_evento(longo, ORIGEM_BOTOES);
     }
 }
 
-// Filtro do POT: ordena as N leituras e faz a média SEM as duas pontas
-// (a menor e a maior). É a "média aparada": um pico do ADC cai numa ponta e some.
+// POT: lê 16 vezes, ordena e tira a média sem a menor e a maior (some com pico do ADC)
 static bool ler_potenciometro(int amostras, int *media)
 {
     int v[32];
@@ -103,7 +81,7 @@ void task_entradas(void *pvParameters)
     filtro_botao_t bt2 = { .ler = botao2_pressionado };
     filtro_botao_t dip = { .ler = chave_dip_ligada };
 
-    // Começa com o filtro "cheio" no nível atual: botão já apertado no boot não vira clique
+    // começa o filtro no nível atual: botão já apertado ao ligar não vira clique
     filtro_botao_t *todos[] = { &bt1, &bt2, &dip };
     for (size_t i = 0; i < sizeof(todos) / sizeof(todos[0]); i++) {
         todos[i]->apertado      = todos[i]->ler();
@@ -136,13 +114,13 @@ void task_entradas(void *pvParameters)
 
         int media;
         if (ciclo++ % params->pot_a_cada == 0 && ler_potenciometro(params->pot_amostras, &media)) {
-            int pct = media * 100 / (POT_ESCALA - 1);     // = map(valor, 0, 4095, 0, 100)
+            int pct = media * 100 / (POT_ESCALA - 1);     // 0..4095 -> 0..100 %
             if (pct > 100) pct = 100;
             xSemaphoreTake(mutex_sistema, portMAX_DELAY);
             sistema.pot_bruto = media;
             sistema.pot_pct   = pct;
             xSemaphoreGive(mutex_sistema);
         }
-        esperar_proximo_periodo(&ultimo_acordar, params->periodo_ms);
+        esperar_proximo_periodo(&ultimo_acordar, params->periodo_ms);   // vTaskDelayUntil: período fixo
     }
 }

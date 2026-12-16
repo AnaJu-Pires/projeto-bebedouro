@@ -1,36 +1,5 @@
-/*
- * Máquina de pelúcia (jogo de garra) com FreeRTOS - placa GRUSEMB (Sistemas Embarcados)
- *
- * ESP-IDF v5.5.x + FreeRTOS | ESP32 DevKit 38 pinos
- * Baseado no "maquinaPelucia" do Lucas (superloop, 2 estados), agora com tasks agrupadas
- * por funcionalidade e TODOS os periféricos da placa do Gabriel.
- *
- * Como se joga (o mesmo do original, com o que a placa acrescenta):
- *   DIP     liga/desliga a máquina
- *   STANDBY BT2 troca a dificuldade (LED verde/azul/vermelho), BT1 = "ficha" (começa)
- *           BT1 segurado 1,5 s = MODO TESTE do fliperama (saídas, entradas, RTOS, placar)
- *   JOGANDO POT = joystick: meio parado, girar anda (mais giro = mais rápido),
- *           BT1 troca o eixo X/Y, BT2 desce a garra. 30 s (45 s no difícil); depois desce sozinha.
- *           FÁCIL/NORMAL: pelúcias visíveis no OLED, LED verde = turbo ativo.
- *           DIFÍCIL: pelúcias escondidas, LED verde = RADAR (pisca mais rápido perto).
- *           Depois da descida o OLED revela onde estavam.
- *           SOPRAR no DHT11 = GARRA TURBO (a umidade do sopro é detectada)
- *   GARRA   desce (motor PWM J5), fecha (relé K1), sobe (pode escorregar!), leva, solta
- *   OLED    vista de cima do campo com as pelúcias, cronômetro, radar, animação da garra
- *   NVS     partidas, prêmios e recorde continuam salvos depois de desligar
- *   UART J4 comandos (FICHA, NIVEL, EIXO, GARRA, SOPRO, STATUS, ZERAR) e telemetria CSV
- *
- * Organização:
- *   main/placa.c          -> configuração dos periféricos por struct (gpio_config_t etc.)
- *   main/maquina.c        -> estrutura compartilhada, mutex, filas, semáforo, desligamento
- *   main/jogo.c           -> regras do jogo (funções puras, sem RTOS)
- *   main/recordes.c       -> placar na NVS
- *   main/tasks/task_*.c   -> as 7 tasks, uma por funcionalidade
- *   main/ui/              -> desenhos e telas do OLED
- *   components/           -> drivers do OLED (SSD1306) e do DHT11, mapa de pinos
- *
- * A explicação completa está em EXPLICACAO_PROJETO.md.
- */
+// main.c - ponto de partida: configura a placa, cria mutex/filas e sobe as 7 tasks.
+// Máquina de pelúcia (jogo de garra) com FreeRTOS na placa do Gabriel.
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -40,7 +9,7 @@
 #include "config_pelucia.h"
 #include "placa.h"
 
-// ---------------- handles das tasks (Requisito do Exemplo 5) ----------------
+// handles das tasks: guardo para poder suspender/retomar depois (DIP OFF)
 TaskHandle_t handle_task_entradas    = NULL;
 TaskHandle_t handle_task_jogo        = NULL;
 TaskHandle_t handle_task_ambiente    = NULL;
@@ -49,7 +18,7 @@ TaskHandle_t handle_task_sinalizacao = NULL;
 TaskHandle_t handle_task_display     = NULL;
 TaskHandle_t handle_task_comunicacao = NULL;
 
-// ---------------- parâmetros passados na criação das tasks ----------------
+// parâmetros de cada task (vão pelo pvParameters), assim não fica número solto no código
 static params_entradas_t config_task_entradas = {
     .periodo_ms   = 10,
     .debounce_ms  = DEBOUNCE_MS,
@@ -93,11 +62,8 @@ static params_comunicacao_t config_task_comunicacao = {
     .vezes_por_tabela      = 15,    // tabela de tasks a cada 15 s
 };
 
-// ---------------- tabela de criação das tasks ----------------
-// Prioridade: entradas (4) > decisão e sensor (3) > atuadores e sinalização (2) > interface (1)
-// Núcleo: o ESP32 tem 2. O JOGO (entradas, decisão, sensor, potência, feedback) fica no
-// núcleo 1; a INTERFACE lenta (OLED no I2C, UART/monitor) fica no núcleo 0, junto com as
-// tasks do sistema. Assim os ~25 ms de I2C de cada quadro nunca atrasam o jogo.
+// tabela das tasks: botão tem a maior prioridade (não pode perder clique), tela e serial a menor.
+// jogo no núcleo 1, OLED/serial no núcleo 0 -> o I2C lento não atrasa o jogo
 static const config_tarefa_t tarefas[] = {
     // funcao             nome                pilha  parametros                 prio nucleo handle
     { task_entradas,     "task_entradas",    3072, &config_task_entradas,      4,   1, &handle_task_entradas },
@@ -120,16 +86,15 @@ void app_main(void)
     printf(" Sopre no DHT11 durante a partida: GARRA TURBO\n");
     printf("=============================================\n");
 
-    // 1) Periféricos configurados por struct (placa.c)
+    // 1) pinos, ADC, PWM, I2C e UART (tudo em placa.c)
     configurar_perifericos();
 
-    // 2) Mutex, filas e semáforo antes de qualquer task
+    // 2) mutex, filas e semáforo: têm que existir antes das tasks usarem
     criar_recursos_rtos();
 
-    // 3) Tasks com prioridades, núcleo, parâmetros e armazenamento de handles
+    // 3) cria cada task da tabela no seu núcleo
     for (size_t i = 0; i < QTD_TAREFAS; i++) {
         const config_tarefa_t *t = &tarefas[i];
-        // xTaskCreatePinnedToCore = xTaskCreate + o núcleo onde a task vai rodar
         BaseType_t ok = xTaskCreatePinnedToCore(t->funcao, t->nome, t->pilha_bytes, t->parametros,
                                                 t->prioridade, t->handle, t->nucleo);
         printf("[app_main] %-15s prio %u nucleo %d pilha %4lu B: %s\n", t->nome,
@@ -138,8 +103,7 @@ void app_main(void)
         configASSERT(ok == pdPASS);
     }
 
-    // 4) Task Notification: só agora a task_jogo pode começar. Ela é criada antes da
-    //    task_atuadores e, se a chave DIP estiver em OFF no boot, precisa que todos os
-    //    handles já existam para conseguir suspendê-la.
+    // 4) libera a task_jogo: ela espera todas existirem (se a DIP já estiver em OFF,
+    //    ela precisa do handle da task_atuadores para suspender)
     xTaskNotifyGive(handle_task_jogo);
 }

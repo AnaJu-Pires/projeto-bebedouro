@@ -1,4 +1,4 @@
-/* maquina.c - estrutura compartilhada, mutex, filas, semáforo e rotinas de desligamento */
+// maquina.c - a struct que todas as tasks compartilham, o mutex, as filas e o liga/desliga
 #include <stdio.h>
 #include <string.h>
 #include "maquina.h"
@@ -11,7 +11,7 @@
 #define TAMANHO_FILA_SONS     6
 #define TAMANHO_FILA_DHT      1     // só interessa a leitura mais nova (xQueueOverwrite)
 
-// Instância global dos dados compartilhados (protegida por mutex_sistema)
+// estado da máquina inteira; só mexe com o mutex na mão
 dados_compartilhados_t sistema;
 
 SemaphoreHandle_t mutex_sistema = NULL;
@@ -20,6 +20,7 @@ QueueHandle_t     fila_sons     = NULL;
 QueueHandle_t     fila_dht      = NULL;
 SemaphoreHandle_t semaforo_tela = NULL;
 
+// valores iniciais da struct + criação do mutex, das 3 filas e do semáforo
 void criar_recursos_rtos(void)
 {
     memset(&sistema, 0, sizeof(sistema));
@@ -41,6 +42,7 @@ void criar_recursos_rtos(void)
     configASSERT(semaforo_tela != NULL);
 }
 
+// tira uma "foto" da struct: segura o mutex só o tempo de copiar
 void copiar_sistema(dados_compartilhados_t *destino)
 {
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);
@@ -48,6 +50,7 @@ void copiar_sistema(dados_compartilhados_t *destino)
     xSemaphoreGive(mutex_sistema);
 }
 
+// botões e UART mandam eventos por aqui; quem recebe é a task_jogo
 void enviar_evento(tipo_evento_t tipo, origem_evento_t origem)
 {
     evento_t evento = { .tipo = tipo, .origem = origem, .instante_ms = agora_ms() };
@@ -59,24 +62,23 @@ void tocar_som(som_t som)
     xQueueSend(fila_sons, &som, 0);   // fila cheia: o som é descartado, ninguém trava
 }
 
+// acorda a task_display na hora (semáforo binário)
 void pedir_redesenho(void)
 {
     xSemaphoreGive(semaforo_tela);
 }
 
-// Tasks que mexem em atuadores de potência: ficam suspensas com a máquina desligada.
-// Entradas (precisa ver a DIP), jogo, ambiente, sinalização (toca o som de desligar e
-// apaga os LEDs), display e comunicação continuam rodando.
+// só a task de potência é suspensa no DIP OFF; as outras continuam (a de entradas
+// precisa continuar lendo a DIP para ligar de novo)
 static TaskHandle_t *const tasks_operacionais[] = {
     &handle_task_atuadores,
 };
 #define QTD_OPERACIONAIS (sizeof(tasks_operacionais) / sizeof(tasks_operacionais[0]))
 
-// Chamada pela task_jogo quando a chave DIP vai para OFF
+// DIP OFF (chamada pela task_jogo): zera os pedidos, suspende a task_atuadores e desliga tudo
 void rotina_desligamento_sistema(void)
 {
-    // Segura o mutex durante a suspensão: assim nenhuma task é suspensa no meio de
-    // uma escrita na struct (ela não consegue estar com o mutex, porque está conosco).
+    // pego o mutex antes de suspender: assim a task não fica parada no meio de uma escrita
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);
     sistema.estado           = ESTADO_DESLIGADO;
     sistema.estado_desde_ms  = agora_ms();
@@ -91,7 +93,7 @@ void rotina_desligamento_sistema(void)
         if (*tasks_operacionais[i] != NULL) vTaskSuspend(*tasks_operacionais[i]);
     }
 
-    // Desativa imediatamente as saídas de potência
+    // corta motor, relé e LEDs na hora
     motor_definir_pct(0);
     rele_definir(false);
     apagar_todos_leds();
@@ -100,7 +102,7 @@ void rotina_desligamento_sistema(void)
     printf("[Sistema] Rotina de desligamento executada. task_atuadores SUSPENSA.\n");
 }
 
-// Chamada pela task_jogo quando a chave DIP vai para ON
+// DIP ON: volta para o standby e retoma a task_atuadores
 void rotina_ligamento_sistema(void)
 {
     xSemaphoreTake(mutex_sistema, portMAX_DELAY);

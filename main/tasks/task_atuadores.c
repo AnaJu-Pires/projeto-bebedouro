@@ -1,27 +1,7 @@
-/*
- * task_atuadores - grupo POTÊNCIA: motor (PWM no J5) e garra (relé K1)
- *
- * Periódica (params->periodo_ms = 20 ms). A task_jogo só diz O QUE quer
- * (motor_pedido_pct, garra_fechada); esta task decide COMO aplicar com segurança:
- *
- * 1) MOTOR DO CARRINHO/GUINCHO (PWM 200 Hz no J5 -> PC817 -> MOSFET)
- *    Rampa: o duty muda no máximo params->passo_rampa_pct por período (partida suave,
- *    0 -> 100 % em 200 ms). Evita pico de corrente e tranco na mecânica.
- *
- * 2) GARRA (relé K1 = eletroímã/solenoide que fecha a garra)
- *
- * 3) LIMITE DE USO DA GARRA (janela deslizante de 60 s)
- *    Um vetor com 60 "baldes", um por segundo, guarda quantos ms a garra ficou fechada
- *    naquele segundo. A cada segundo novo o balde mais velho é esvaziado e reaproveitado
- *    (buffer circular). A soma dos 60 baldes = uso no último minuto.
- *      uso >= limite (9 s)  -> garra_descanso = true (a task_jogo recusa fichas)
- *      uso <= libera (6,5 s) -> garra_descanso = false
- *    "Quanto falta" sai do próprio vetor: vai tirando os baldes mais velhos até o uso
- *    ficar abaixo de "libera".
- *
- * Fica SUSPENSA com a chave DIP em OFF (rotina_desligamento_sistema). Na volta, os
- * segundos que passaram esvaziam os baldes correspondentes.
- */
+// task_atuadores - parte de potência: motor (PWM no J5) e garra (relé K1), a cada 20 ms.
+// O jogo só PEDE (motor_pedido_pct, garra_fechada); aqui é que mexe no pino.
+// Também conta quanto a garra ficou fechada no último minuto (proteção da bobina do relé).
+// Fica suspensa com a DIP em OFF.
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -31,13 +11,14 @@
 #include "config_pelucia.h"
 #include "placa.h"
 
+// janela de 60 s: um "balde" por segundo com os ms de garra fechada (vetor circular)
 typedef struct {
     uint16_t ms[USO_JANELA_S];   // ms de garra fechada em cada segundo
     int      atual;              // balde do segundo atual
     int64_t  segundo;            // segundo (desde o boot) do balde atual
 } janela_uso_t;
 
-// Avança a janela até o segundo 'agora_s', esvaziando os baldes que ficaram velhos
+// passa para o segundo atual e esvazia os baldes que ficaram velhos
 static void janela_avancar(janela_uso_t *j, int64_t agora_s)
 {
     if (agora_s - j->segundo >= USO_JANELA_S) {          // passou mais de 1 min: zera tudo
@@ -52,6 +33,7 @@ static void janela_avancar(janela_uso_t *j, int64_t agora_s)
     }
 }
 
+// soma dos 60 baldes = uso da garra no último minuto
 static uint32_t janela_soma(const janela_uso_t *j)
 {
     uint32_t total = 0;
@@ -59,7 +41,7 @@ static uint32_t janela_soma(const janela_uso_t *j)
     return total;
 }
 
-// Em quantos segundos o uso cai para 'alvo_ms' (tirando os baldes do mais velho ao novo)
+// quantos segundos faltam para liberar (vai tirando os baldes mais velhos)
 static int janela_segundos_ate(const janela_uso_t *j, uint32_t uso, uint32_t alvo_ms)
 {
     for (int k = 1; k <= USO_JANELA_S; k++) {
@@ -69,6 +51,7 @@ static int janela_segundos_ate(const janela_uso_t *j, uint32_t uso, uint32_t alv
     return USO_JANELA_S;
 }
 
+// rampa: chega perto do alvo de "passo" em "passo"
 static int aproximar(int atual, int alvo, int passo)
 {
     if (atual < alvo) return atual + passo > alvo ? alvo : atual + passo;
@@ -89,8 +72,7 @@ void task_atuadores(void *pvParameters)
         int64_t dt_ms = agora - ultimo;
         ultimo = agora;
 
-        // Lê os pedidos do jogo e o estado físico atual (a rotina de desligamento pode
-        // ter zerado as saídas enquanto esta task estava suspensa)
+        // lê o que o jogo pediu e como as saídas estão agora
         xSemaphoreTake(mutex_sistema, portMAX_DELAY);
         int  pedido_motor = sistema.motor_pedido_pct;
         bool pedido_garra = sistema.garra_fechada;
@@ -98,25 +80,25 @@ void task_atuadores(void *pvParameters)
         bool rele         = sistema.rele_ligado;
         xSemaphoreGive(mutex_sistema);
 
-        // 0) Conta o tempo que a garra ficou fechada no intervalo que passou
+        // 0) soma o tempo de garra fechada no balde deste segundo
         janela_avancar(&janela, agora / 1000);
         if (rele) {
             uint32_t novo = janela.ms[janela.atual] + (uint32_t)dt_ms;
             janela.ms[janela.atual] = novo > 1000 ? 1000 : (uint16_t)novo;
         }
 
-        // 1) Motor com rampa
+        // 1) motor com rampa (10 % por passo): evita pico de corrente
         motor = aproximar(motor, pedido_motor, params->passo_rampa_pct);
         motor_definir_pct(motor);
 
-        // 2) Garra
+        // 2) relé só muda quando o pedido muda
         if (pedido_garra != rele) {
             rele = pedido_garra;
             rele_definir(rele);
             printf("[task_atuadores] Rele K1 (garra): %s\n", rele ? "FECHOU" : "ABRIU");
         }
 
-        // 3) Limite de uso com histerese
+        // 3) limite: 9 s no minuto = descanso; só libera abaixo de 6,5 s
         uint32_t uso = janela_soma(&janela);
         if (!descanso && uso >= params->limite_uso_ms) {
             descanso = true;

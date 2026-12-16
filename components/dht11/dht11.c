@@ -1,13 +1,6 @@
-/*
- * dht11.c - protocolo de 1 fio do DHT11, implementado por software.
- *
- * 1) ESP32 puxa a linha para 0 por >= 18 ms (sinal de início) e solta.
- * 2) Sensor responde: 80 us em 0 e 80 us em 1.
- * 3) 40 bits: cada bit começa com ~50 us em 0; depois 26-28 us em 1 = bit 0, ~70 us em 1 = bit 1.
- * 4) Bytes: umidade int, umidade dec, temperatura int, temperatura dec, checksum.
- *
- * O pino trabalha em dreno aberto com o pull-up externo R1 (4k7).
- */
+// dht11.c - driver do DHT11 feito por nós (o ESP-IDF não tem um pronto).
+// Protocolo de 1 fio: puxo a linha 20 ms para 0, o sensor responde e manda 40 bits.
+// Bit 0 = ~27 us em 1, bit 1 = ~70 us em 1. O 5º byte é o checksum.
 #include <stdbool.h>
 #include <stdint.h>
 #include "dht11.h"
@@ -19,7 +12,7 @@
 
 static portMUX_TYPE s_dht_mux = portMUX_INITIALIZER_UNLOCKED;
 
-// Espera a linha sair do nível 'nivel'. Retorna quanto tempo (us) ela ficou nele, ou -1 em timeout.
+// espera a linha mudar e devolve quanto tempo (us) ficou no nível (-1 = sensor não respondeu)
 static int esperar_nivel_mudar(int nivel, int timeout_us){
     int64_t inicio = esp_timer_get_time();
     while (gpio_get_level(PINO_DHT11) == nivel) {
@@ -47,16 +40,16 @@ esp_err_t dht11_ler(int *temperatura_c, int *umidade_pct){
     uint8_t dados[5] = {0};
     bool falhou = false;
 
-    // Sinal de início: 20 ms em nível baixo (aqui pode bloquear a task, não precisa de precisão)
+    // início: 20 ms em 0 (aqui não precisa de precisão, pode usar vTaskDelay)
     gpio_set_level(PINO_DHT11, 0);
     vTaskDelay(pdMS_TO_TICKS(20));
 
-    // A partir daqui o tempo é crítico (~5 ms): sem interrupções neste núcleo
+    // daqui pra frente conta microssegundos: seção crítica (~5 ms) para nada interromper
     portENTER_CRITICAL(&s_dht_mux);
     gpio_set_level(PINO_DHT11, 1);
     ets_delay_us(30);
 
-    // Resposta do sensor: 0 por ~80 us, depois 1 por ~80 us
+    // sensor responde: ~80 us em 0 e ~80 us em 1
     if (esperar_nivel_mudar(1, 60) < 0 ||
         esperar_nivel_mudar(0, 100) < 0 ||
         esperar_nivel_mudar(1, 100) < 0) {
@@ -83,6 +76,7 @@ esp_err_t dht11_ler(int *temperatura_c, int *umidade_pct){
     if (falhou) {
         return ESP_ERR_TIMEOUT;
     }
+    // confere o checksum: o 5º byte tem que ser a soma dos 4 primeiros
     uint8_t soma = dados[0] + dados[1] + dados[2] + dados[3];
     if (soma != dados[4]) {
         return ESP_ERR_INVALID_CRC;

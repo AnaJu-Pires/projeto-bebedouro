@@ -1,21 +1,8 @@
-/*
- * task_jogo - grupo DECISÃO: máquina de estados (FSM) e regras do jogo
- *
- * É a evolução do superloop do projeto original (executarEstadoStandby /
- * executarEstadoJogando / acionarGarra). Diferenças principais:
- *   - não lê pino nenhum: recebe EVENTOS pela fila_eventos (botões, DIP, UART);
- *   - não mexe em pino nenhum: escreve PEDIDOS na struct (motor_pedido_pct, garra_fechada)
- *     que a task_atuadores aplica; sons vão pela fila_sons; LEDs e OLED leem o estado;
- *   - a descida da garra não usa delay(): é uma sequência de FASES com tempo, então
- *     durante a animação as outras tasks continuam funcionando (DIP desliga na hora).
- *
- * Laço: espera um evento por até params->periodo_ms (20 ms). Chegando ou não, faz um
- * "passo de tempo": move a garra, conta o relógio, avança as fases.
- *
- * Estados: DESLIGADO -> STANDBY -> JOGANDO -> GARRA -> RESULTADO -> STANDBY
- *                         |                                    \-> DESCANSO (garra usada demais)
- *                         +-> TESTE (BT1 segurado: MODO TESTE do fliperama)
- */
+// task_jogo - o "cérebro": máquina de estados do jogo, a cada 20 ms ou quando chega evento.
+// Não lê nem escreve pino: recebe eventos pela fila_eventos e deixa pedidos na struct
+// (a task_atuadores liga motor/relé, a sinalização os LEDs e o som, o display a tela).
+// Estados: DESLIGADO -> STANDBY -> JOGANDO -> GARRA -> RESULTADO -> STANDBY
+//          (+ DESCANSO quando a garra foi muito usada, + TESTE com BT1 segurado)
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -31,7 +18,7 @@
 static bool salvar_recordes_pendente = false;
 static int  ultimo_tic_s = -1;
 
-// ---------------- ajudantes (todos chamados COM o mutex_sistema já pego) ----------------
+// funções de apoio: todas são chamadas com o mutex já pego
 
 static void definir_aviso(const char *texto, uint32_t duracao_ms)
 {
@@ -70,13 +57,14 @@ static void trocar_dificuldade(void)
     tocar_som(SOM_CLIQUE);
 }
 
+// ficha: sorteia as pelúcias, zera a partida e começa o relógio
 static void comecar_partida(void)
 {
     dificuldade_t dif = sistema.dificuldade;
     sistema.qtd_pelucias = jogo_qtd_pelucias(dif);
     jogo_sortear_pelucias(sistema.pelucias, sistema.qtd_pelucias, esp_random);
 
-    // A garra sai do canto da saída de prêmios, como numa máquina de verdade
+    // garra começa no canto da saída de prêmios
     sistema.garra_x = 0;
     sistema.garra_y = 0;
     sistema.garra_vel = 0;
@@ -92,8 +80,7 @@ static void comecar_partida(void)
     sistema.pontos = 0;
     sistema.inicio_partida_ms = agora_ms();
     sistema.tempo_restante_s = jogo_tempo_partida_s(dif);
-    // Rearme do sopro: se o sensor ainda está "molhado" de um sopro anterior (por
-    // exemplo, da partida passada), o turbo fica desarmado até ele secar.
+    // se o sensor ainda está "molhado" do sopro anterior, o turbo só arma depois que secar
     sistema.sopro_armado = !sistema.sopro;
     ultimo_tic_s = -1;
 
@@ -107,6 +94,7 @@ static void comecar_partida(void)
     tocar_som(SOM_FICHA);
 }
 
+// soprou: turbo ligado (margem maior), aviso na tela e som
 static void ativar_turbo(void)
 {
     if (sistema.estado != ESTADO_JOGANDO || sistema.turbo) return;
@@ -117,6 +105,7 @@ static void ativar_turbo(void)
     printf("[task_jogo] Sopro detectado: GARRA TURBO (margem x1,5)\n");
 }
 
+// BT2 ou tempo acabou: a garra começa a descer
 static void descer_garra(void)
 {
     sistema.motor_pedido_pct = 0;
@@ -127,7 +116,7 @@ static void descer_garra(void)
     printf(">>> ABAIXANDO A GARRA em X=%.0f Y=%.0f <<<\n", sistema.garra_x, sistema.garra_y);
 }
 
-// Garra fechou: decide se pegou (agora) e se vai escorregar (revelado na subida)
+// garra fechou: vê se pegou e já sorteia se vai escorregar na subida
 static void fechar_garra(void)
 {
     float margem = jogo_margem(sistema.dificuldade, sistema.turbo);
@@ -143,6 +132,7 @@ static void fechar_garra(void)
     if (sistema.carregando) tocar_som(SOM_PEGOU);
 }
 
+// fim: soma pontos e recordes (a NVS grava depois, fora do mutex)
 static void finalizar_partida(void)
 {
     sistema.ganhou = sistema.carregando;
@@ -182,7 +172,7 @@ static void sair_do_resultado(void)
     }
 }
 
-// ---------------- MODO TESTE (service mode do fliperama) ----------------
+// MODO TESTE: testa saídas e entradas e mostra o RTOS
 
 static void entrar_modo_teste(void)
 {
@@ -201,9 +191,7 @@ static void parar_teste_saidas(void)
     sistema.garra_fechada    = false;
 }
 
-// Teste das saídas: uma de cada vez, TESTE_PASSO_MS cada.
-// Passos 0..2 = LEDs (a task_sinalizacao acende pelo teste_passo), 3 = buzzer,
-// 4 = relé K1 (pedido de garra fechada), 5 = motor no J5 (pedido de 60 %).
+// testa uma saída por vez: 3 LEDs, buzzer, relé e motor (600 ms cada)
 static void passo_teste(int64_t agora)
 {
     if (agora - sistema.teste_desde_ms > TESTE_VOLTA_MS) {   // esquecido: volta sozinho
@@ -224,7 +212,7 @@ static void passo_teste(int64_t agora)
     sistema.motor_pedido_pct = passo == 5 ? 60 : 0;
 }
 
-// ---------------- eventos ----------------
+// cada evento (botão, DIP, UART) faz uma coisa diferente dependendo do estado
 
 static void tratar_evento(const evento_t *ev)
 {
@@ -327,12 +315,12 @@ static void tratar_evento(const evento_t *ev)
     }
 }
 
-// ---------------- passo de tempo ----------------
+// o que acontece a cada 20 ms, mesmo sem evento
 
+// jogando: move a garra, mede a distância, vê o sopro e conta o tempo
 static void passo_jogando(int64_t agora, float dt_s)
 {
-    // 1) Carrinho: o POT é um JOYSTICK. Meio = parada; girar = andar naquele sentido,
-    //    quanto mais girar, mais rápido. Só o eixo escolhido (BT1) se move.
+    // 1) POT como joystick: só o eixo escolhido anda; o motor (J5) acompanha a velocidade
     float pedida = jogo_velocidade_joystick(sistema.pot_pct, JOY_ZONA_MORTA,
                                             GARRA_VELOCIDADE_MIN, GARRA_VELOCIDADE_MAX);
     float *eixo = sistema.eixo_y ? &sistema.garra_y : &sistema.garra_x;
@@ -344,9 +332,7 @@ static void passo_jogando(int64_t agora, float dt_s)
         ? MOTOR_PCT_MIN_ANDANDO + (int)((100 - MOTOR_PCT_MIN_ANDANDO) * vel / GARRA_VELOCIDADE_MAX)
         : 0;
 
-    // 2) Pelúcia mais próxima (radar do DIFÍCIL e avaliação da pegada)
-    //    Difícil: regra do original (os dois eixos dentro da margem) e o radar mede SÓ
-    //    o eixo que está sendo movido. Fácil/normal: linha reta (o círculo do OLED).
+    // 2) pelúcia mais perto (no difícil o radar mede só o eixo que está andando)
     bool por_eixo = jogo_pelucias_escondidas(sistema.dificuldade);
     sistema.mais_perto = jogo_mais_perto(sistema.pelucias, sistema.qtd_pelucias,
                                          sistema.garra_x, sistema.garra_y, por_eixo,
@@ -359,12 +345,11 @@ static void passo_jogando(int64_t agora, float dt_s)
         sistema.distancia_radar = sistema.distancia;
     }
 
-    // 3) Sopro no DHT11 = turbo. Só vale um sopro NOVO: primeiro o sensor precisa
-    //    "secar" (sopro terminado) dentro desta partida, depois um sopro liga o turbo.
+    // 3) sopro novo = turbo (precisa "secar" antes de valer outro)
     if (!sistema.sopro) sistema.sopro_armado = true;
     else if (sistema.sopro_armado) ativar_turbo();
 
-    // 4) Relógio: bipes nos últimos segundos e descida automática no fim
+    // 4) relógio: bipe no final e a garra desce sozinha quando o tempo acaba
     int decorrido_ms = (int)(agora - sistema.inicio_partida_ms);
     int total_s = jogo_tempo_partida_s(sistema.dificuldade);
     int restante = total_s - decorrido_ms / 1000;
@@ -383,6 +368,7 @@ static void passo_jogando(int64_t agora, float dt_s)
     }
 }
 
+// garra: desce, fecha (relé), sobe, leva até a saída e solta, cada fase com seu tempo
 static void passo_garra(int64_t agora)
 {
     int t = (int)(agora - sistema.fase_desde_ms);
@@ -429,6 +415,7 @@ static void passo_garra(int64_t agora)
     }
 }
 
+// chama o passo certo conforme o estado
 static void passo_de_tempo(int64_t agora, float dt_s)
 {
     switch (sistema.estado) {
@@ -474,7 +461,7 @@ void task_jogo(void *pvParameters)
 {
     params_jogo_t *params = (params_jogo_t *)pvParameters;
 
-    // Espera o app_main terminar de criar todas as tasks (Task Notification)
+    // espera o "pode começar" do app_main (task notification)
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
     recordes_t rec;
@@ -489,10 +476,11 @@ void task_jogo(void *pvParameters)
     int64_t ultimo = agora_ms();
     while (1) {
         evento_t ev;
+        // dorme até chegar evento ou passar 20 ms
         bool chegou = xQueueReceive(fila_eventos, &ev, pdMS_TO_TICKS(params->periodo_ms)) == pdTRUE;
 
         leitura_dht_t leitura;
-        bool chegou_dht = xQueueReceive(fila_dht, &leitura, 0) == pdTRUE;
+        bool chegou_dht = xQueueReceive(fila_dht, &leitura, 0) == pdTRUE;   // DHT: só se tiver, sem esperar
 
         int64_t agora = agora_ms();
         float dt_s = (float)(agora - ultimo) / 1000.0f;
@@ -513,6 +501,6 @@ void task_jogo(void *pvParameters)
             err = recordes_salvar(&para_salvar);     // flash: alguns ms, sem segurar o mutex
             printf("[task_jogo] Recordes gravados na NVS: %s\n", esp_err_to_name(err));
         }
-        if (mudou) pedir_redesenho();
+        if (mudou) pedir_redesenho();    // avisa o display pelo semáforo
     }
 }

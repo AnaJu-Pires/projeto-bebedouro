@@ -1,12 +1,6 @@
-/*
- * task_display - grupo INTERFACE: OLED SSD1306 128x64 no I2C (SDA 21 / SCL 22, 0x3C)
- *
- * Primeiro procura o OLED no I2C. Depois, ~12 quadros por segundo: espera o semaforo_tela por até params->quadro_ms.
- * Se a task_jogo sinalizar (botão, troca de estado), redesenha na hora;
- * senão redesenha por tempo, para as animações continuarem.
- * Copia a struct com o mutex e desenha com a cópia (o mutex fica preso só
- * alguns microssegundos, e não os ~25 ms da transferência I2C).
- */
+// task_display - desenha as telas no OLED (I2C). Prioridade baixa e no núcleo 0.
+// Espera o semaforo_tela até 80 ms: se o jogo avisar, redesenha na hora; senão, por tempo.
+// Desenha a partir de uma cópia da struct, para não segurar o mutex durante o I2C (~25 ms).
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -19,14 +13,14 @@
 #define QUADROS_ABERTURA  30
 #define TENTAR_DE_NOVO_MS 5000
 
-// Procura o OLED: lista o que respondeu no I2C e tenta os dois endereços do SSD1306
+// procura o OLED no I2C (0x3C, ou 0x3D em alguns módulos)
 static bool achar_oled(uint8_t endereco_preferido)
 {
     uint8_t achados[8];
     int n = i2c_placa_escanear(achados, sizeof(achados));
     printf("[task_display] Barramento I2C (SDA 21 / SCL 22): %d resposta(s)\n", n);
 
-    const uint8_t candidatos[] = { endereco_preferido, 0x3D };   // alguns módulos vêm em 0x3D
+    const uint8_t candidatos[] = { endereco_preferido, 0x3D };
     for (size_t i = 0; i < sizeof(candidatos); i++) {
         if (oled_configurar(candidatos[i]) == ESP_OK) {
             printf("[task_display] OLED em 0x%02X\n", candidatos[i]);
@@ -44,8 +38,7 @@ void task_display(void *pvParameters)
         vTaskDelay(pdMS_TO_TICKS(TENTAR_DE_NOVO_MS));
     }
 
-    // Um laço só: os primeiros quadros são a abertura (ficha caindo), depois o jogo.
-    // Na abertura o semáforo é ignorado; depois, um "Give" da task_jogo adianta o quadro.
+    // primeiros 30 quadros = animação de abertura, depois as telas do jogo
     dados_compartilhados_t copia;
     uint32_t falhas_i2c = 0;
     for (uint32_t quadro = 0; ; quadro++) {
@@ -54,7 +47,7 @@ void task_display(void *pvParameters)
             tela_abertura(quadro);
             vTaskDelay(pdMS_TO_TICKS(params->quadro_ms));
         } else {
-            xSemaphoreTake(semaforo_tela, pdMS_TO_TICKS(params->quadro_ms));
+            xSemaphoreTake(semaforo_tela, pdMS_TO_TICKS(params->quadro_ms));   // acorda no aviso ou no tempo
             copiar_sistema(&copia);
             telas_desenhar(&copia, quadro - QUADROS_ABERTURA);
         }

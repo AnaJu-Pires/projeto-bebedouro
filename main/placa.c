@@ -1,6 +1,5 @@
-/*
- * placa.c - configuração dos periféricos por struct (estilo do Exemplo 5 da aula U2.4)
- */
+// placa.c - configura todos os periféricos com struct (gpio_config_t, ledc, adc, uart)
+// e tem uma função curta para cada ação (ligar LED, ler botão...). As tasks só chamam essas.
 #include <stdio.h>
 #include "placa.h"
 #include "driver/gpio.h"
@@ -62,7 +61,7 @@ void configurar_perifericos(void)
     buzzer_definir(false);
     rele_definir(false);
 
-    // Botões e chave DIP: entradas com pull-up (a placa já tem 10k externo; o interno reforça)
+    // botões e DIP: entrada com pull-up, sem interrupção (lidos por varredura na task_entradas)
     gpio_config_t btn_conf = {
         .pin_bit_mask = (1ULL << PINO_BOTAO1) |
                         (1ULL << PINO_BOTAO2) |

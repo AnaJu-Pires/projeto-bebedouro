@@ -1,19 +1,7 @@
-/*
- * task_comunicacao - grupo COMUNICAÇÃO: UART2 no conector J4 e monitor serial USB
- *
- * UART J4 (TX = GPIO17 / pino 3, RX = GPIO16 / pino 4, 115200 8N1):
- *   1) Telemetria: a cada params->periodo_telemetria_ms uma linha CSV com o estado do
- *      jogo (abre num conversor USB-serial e plota no PC).
- *   2) Comandos de texto viram eventos para a task_jogo, como se fossem botões:
- *        FICHA  NIVEL  EIXO  GARRA  SOPRO  ZERAR  STATUS
- *      Ex.: um "moedeiro" de verdade ou outro ESP32 pode mandar FICHA pelo J4.
- *      SOPRO simula o sopro no DHT11 (para testar sem o sensor).
- *
- * Monitor USB (o printf de sempre): a cada params->periodo_monitor_ms uma linha de
- * estado (igual ao "Tempo | Movendo | Garra X Y | Distancia" do original) e, a cada
- * params->vezes_por_tabela linhas, a tabela das tasks (prioridade, núcleo, situação, pilha livre),
- * como a task_monitor do Exemplo 5.
- */
+// task_comunicacao - UART2 no J4 e monitor serial do USB. Prioridade baixa, núcleo 0.
+// J4: manda uma linha CSV por segundo e aceita comandos (FICHA, NIVEL, EIXO, GARRA, SOPRO,
+// ZERAR, STATUS), que viram eventos na fila como se fossem botões.
+// USB: linha de estado a cada 1 s e tabela das tasks (prioridade, núcleo, pilha) a cada 15 s.
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -26,13 +14,13 @@
 #include "jogo.h"
 #include "placa.h"
 
-// ---------------- UART J4 ----------------
 
 static void enviar(const char *texto)
 {
     uart_ext_enviar(texto, strlen(texto));
 }
 
+// linha CSV com o estado do jogo (dá para abrir no Excel / plotar)
 static void enviar_status(bool cabecalho)
 {
     dados_compartilhados_t s;
@@ -54,8 +42,7 @@ static void enviar_status(bool cabecalho)
     xSemaphoreGive(mutex_sistema);
 }
 
-// Tabela de comandos: o texto, o evento que ele gera e uma ajuda curta.
-// STATUS não vira evento (responde aqui mesmo), por isso o evento dele é "nenhum".
+// tabela de comandos: nome, evento que gera e ajuda. STATUS responde aqui mesmo (sem evento)
 #define SEM_EVENTO ((tipo_evento_t)-1)
 typedef struct { const char *nome; tipo_evento_t evento; const char *ajuda; } comando_t;
 
@@ -102,8 +89,7 @@ static void executar_comando(const char *texto)
     enviar("OK\r\n");
 }
 
-// Junta os bytes que chegam até formar uma palavra. Qualquer caractere que não seja
-// letra encerra a palavra (Enter, espaço, ';'...), então "FICHA\r\n" e "ficha " funcionam.
+// junta as letras que chegam até virar uma palavra (Enter, espaço etc. fecham a palavra)
 typedef struct { char texto[12]; uint8_t tam; } leitor_t;
 
 static void leitor_receber(leitor_t *l, char ch)
@@ -118,7 +104,6 @@ static void leitor_receber(leitor_t *l, char ch)
     l->tam = 0;
 }
 
-// ---------------- monitor USB ----------------
 
 static const char *situacao(TaskHandle_t h)
 {
@@ -131,6 +116,7 @@ static const char *situacao(TaskHandle_t h)
     }
 }
 
+// tabela das tasks no monitor: prova que as 7 estão rodando, com prioridade e núcleo
 static void imprimir_tabela_tasks(void)
 {
     TaskHandle_t *handles[] = {
@@ -187,7 +173,7 @@ void task_comunicacao(void *pvParameters)
     enviar_status(true);
 
     while (1) {
-        // Bloqueia no máximo espera_leitura_ms esperando bytes do J4
+        // espera até 50 ms por bytes do J4 (a task dorme enquanto isso)
         char buf[16];
         int lidos = uart_ext_receber(buf, sizeof(buf), params->espera_leitura_ms);
         for (int i = 0; i < lidos; i++) leitor_receber(&leitor, buf[i]);
