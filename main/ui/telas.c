@@ -46,7 +46,9 @@
 #define CAMPO_ESCALA     54      // px para 100 unidades (mesma escala em X e Y)
 #define PAINEL_X         68
 
+// Prende um valor entre min e max
 static int limitar(int v, int min, int max){ return v < min ? min : (v > max ? max : v); }
+// Converte a posição lógica (0 a 100) em pixel dentro do campo desenhado
 static int campo_px(float v){ return CAMPO_BORDA + (int)(v * CAMPO_ESCALA / 100.0f + 0.5f); }
 
 // Letreiro do topo: faixa ACESA com o título apagado (como a marquise do fliperama)
@@ -63,6 +65,7 @@ static void topo(const dados_compartilhados_t *s, const char *titulo, const char
     oled_texto(OLED_LARGURA - 1 - oled_texto_largura(direita, 1), 1, direita, 1, false);
 }
 
+// Existe um aviso rápido ainda dentro do prazo? (ex.: "SOPRO! GARRA TURBO")
 static bool tem_aviso(const dados_compartilhados_t *s){
     return s->aviso[0] != '\0' && agora_ms() < s->aviso_ate_ms;
 }
@@ -114,6 +117,7 @@ void tela_abertura(uint32_t quadro){
 
 // ---------------- desligada: o fliperama apagado ----------------
 
+// DIP em OFF: máquina apagada, temperatura/umidade e o símbolo de power
 static void tela_desligado(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[16];
     desenho_maquina_frente(42, 5, false, quadro);
@@ -131,6 +135,7 @@ static void tela_desligado(const dados_compartilhados_t *s, uint32_t quadro){
 
 // ---------------- standby: menu de nível (aparece ao apertar BT2) ----------------
 
+// Menu de nível (4 s depois de apertar BT2 no standby)
 static void tela_menu_nivel(const dados_compartilhados_t *s){
     char txt[32];
     topo(s, "ESCOLHA O NIVEL", NULL);
@@ -158,6 +163,7 @@ static void tela_menu_nivel(const dados_compartilhados_t *s){
 // Tela fixa (sem trocar de cena): à esquerda a máquina com o letreiro piscando e a garra
 // passeando no vidro; à direita o nível, o recorde e "INSIRA FICHA" piscando.
 
+// Standby: máquina acesa, nível, recorde e "INSIRA FICHA"
 static void tela_standby(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[24];
     if (agora_ms() < s->menu_ate_ms) {
@@ -186,6 +192,7 @@ static void tela_standby(const dados_compartilhados_t *s, uint32_t quadro){
 
 // ---------------- jogando (vista de cima) ----------------
 
+// Campo visto de cima: pelúcias (visíveis ou não), garra e zona de acerto
 static void desenhar_campo(const dados_compartilhados_t *s, uint32_t quadro, bool revelar){
     oled_retangulo(0, 0, CAMPO_PX, CAMPO_PX, true);
 
@@ -218,6 +225,7 @@ static void desenhar_campo(const dados_compartilhados_t *s, uint32_t quadro, boo
     desenho_garra_topo(gx, gy, raio < 4 ? 4 : raio, quadro);
 }
 
+// Partida: campo à esquerda; tempo, eixo, margem e medidor de sopro à direita
 static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[24];
     desenhar_campo(s, quadro, false);
@@ -273,6 +281,7 @@ static void tela_jogando(const dados_compartilhados_t *s, uint32_t quadro){
 
 // ---------------- garra (vista de lado) ----------------
 
+// Qual desenho de pelúcia está preso na garra
 static tipo_pelucia_t tipo_pega(const dados_compartilhados_t *s){
     return s->mais_perto >= 0 ? s->pelucias[s->mais_perto].tipo : PELUCIA_URSO;
 }
@@ -283,6 +292,7 @@ static tipo_pelucia_t tipo_pega(const dados_compartilhados_t *s){
 #define LADO_X_MONTE     52      // onde a garra desce
 #define LADO_X_SAIDA     116     // saída de prêmios
 
+// Garra de lado: desce, fecha, sobe (e pode escorregar), leva até a saída
 static void tela_garra(const dados_compartilhados_t *s, uint32_t quadro){
     int64_t t = agora_ms() - s->fase_desde_ms;
     static const char *titulos[] = { "DESCENDO...", "FECHANDO!", "SUBINDO...", "LEVANDO...",
@@ -340,6 +350,7 @@ static void tela_garra(const dados_compartilhados_t *s, uint32_t quadro){
 
 // ---------------- revelação (onde as pelúcias estavam) ----------------
 
+// Depois da garra: revela onde estavam as pelúcias e a distância
 static void tela_revelacao(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[24];
     desenhar_campo(s, quadro, true);
@@ -363,6 +374,7 @@ static void tela_revelacao(const dados_compartilhados_t *s, uint32_t quadro){
 
 // ---------------- resultado ----------------
 
+// Prêmio (confete, pelúcia e pontos) ou derrota
 static void tela_resultado(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[32];
     int64_t t = agora_ms() - s->estado_desde_ms;
@@ -410,6 +422,7 @@ static void tela_resultado(const dados_compartilhados_t *s, uint32_t quadro){
 
 // ---------------- descanso (limite de uso da garra) ----------------
 
+// Garra em descanso: uso no último minuto e quanto falta para liberar
 static void tela_descanso(const dados_compartilhados_t *s, uint32_t quadro){
     char txt[32];
     topo(s, "GARRA EM PAUSA", NULL);
@@ -433,8 +446,10 @@ static void tela_descanso(const dados_compartilhados_t *s, uint32_t quadro){
 // ---------------- MODO TESTE (BT1 segurado no standby) ----------------
 // Igual ao "service mode" das máquinas de fliperama: o técnico confere cada peça.
 
+// Posição vertical da linha n nas telas do MODO TESTE
 static int teste_y(int n){ return CONTEUDO_Y + 1 + n * 8; }
 
+// Título do MODO TESTE com a página (1/4 a 4/4)
 static void topo_teste(const dados_compartilhados_t *s, const char *titulo){
     char num[8];
     snprintf(num, sizeof(num), "%d/%d", s->teste_item + 1, TESTE_QTD);
@@ -455,6 +470,7 @@ static void linha_teste(int n, bool ativo, const char *nome, const char *detalhe
     if (detalhe) oled_texto(OLED_LARGURA - oled_texto_largura(detalhe, 1), y, detalhe, 1, true);
 }
 
+// MODO TESTE 1: saídas (LEDs, buzzer, relé, motor) acesas uma por vez
 static void teste_saidas(const dados_compartilhados_t *s){
     char txt[16];
     topo_teste(s, "TESTE: SAIDAS");
@@ -474,6 +490,7 @@ static void teste_saidas(const dados_compartilhados_t *s){
     rodape(s, "BT1 prox  1,5s sai");
 }
 
+// MODO TESTE 2: botões, DIP, POT e DHT11 ao vivo
 static void teste_entradas(const dados_compartilhados_t *s){
     char txt[32];
     topo_teste(s, "TESTE: ENTRADAS");
@@ -494,6 +511,7 @@ static void teste_entradas(const dados_compartilhados_t *s){
     rodape(s, "BT1 prox  1,5s sai");
 }
 
+// MODO TESTE 3: total de tasks, núcleo do jogo, memória livre, tempo ligado, UART
 static void teste_rtos(const dados_compartilhados_t *s){
     char txt[40];
     topo_teste(s, "TESTE: FreeRTOS");
@@ -511,6 +529,7 @@ static void teste_rtos(const dados_compartilhados_t *s){
     rodape(s, "BT1 prox  1,5s sai");
 }
 
+// MODO TESTE 4: recordes salvos na NVS
 static void teste_placar(const dados_compartilhados_t *s){
     char txt[40];
     const recordes_t *r = &s->recordes;
@@ -530,6 +549,7 @@ static void teste_placar(const dados_compartilhados_t *s){
     rodape(s, "BT1 prox  1,5s sai");
 }
 
+// Escolhe qual das 4 telas do MODO TESTE desenhar
 static void tela_teste(const dados_compartilhados_t *s){
     switch (s->teste_item) {
     case TESTE_SAIDAS:   teste_saidas(s); break;
@@ -541,6 +561,7 @@ static void tela_teste(const dados_compartilhados_t *s){
 
 // ---------------- ponto de entrada ----------------
 
+// Função chamada pela task_display: escolhe a tela pelo estado atual da máquina
 void telas_desenhar(const dados_compartilhados_t *s, uint32_t quadro){
     oled_limpar();
     switch (s->estado) {

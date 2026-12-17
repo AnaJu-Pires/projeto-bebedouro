@@ -1,4 +1,10 @@
-/* recordes.c - placar da máquina na NVS */
+/*
+ * recordes.c - placar da máquina gravado na NVS (memória flash não volátil)
+ *
+ * A NVS funciona como um dicionário: dentro do namespace "pelucia" fica a chave
+ * "placar" com a struct recordes_t inteira gravada como um bloco de bytes (blob).
+ * Assim partidas, prêmios e recorde continuam salvos depois de desligar a placa.
+ */
 #include <string.h>
 #include "recordes.h"
 #include "nvs.h"
@@ -6,6 +12,8 @@
 #define NVS_NAMESPACE  "pelucia"
 #define NVS_CHAVE      "placar"
 
+// Lê o placar. Na primeira vez o namespace ainda não existe: o placar fica zerado.
+// Se o tamanho gravado não bater (versão antiga da struct), também zera.
 esp_err_t recordes_carregar(recordes_t *r)
 {
     memset(r, 0, sizeof(*r));
@@ -22,6 +30,7 @@ esp_err_t recordes_carregar(recordes_t *r)
     return err;
 }
 
+// Grava o placar: abre para escrita, grava o blob e faz o commit (sem commit nada vai para a flash)
 esp_err_t recordes_salvar(const recordes_t *r)
 {
     nvs_handle_t nvs;
@@ -33,6 +42,7 @@ esp_err_t recordes_salvar(const recordes_t *r)
     return err;
 }
 
+// Zera o placar e grava (comando ZERAR)
 esp_err_t recordes_zerar(recordes_t *r)
 {
     memset(r, 0, sizeof(*r));

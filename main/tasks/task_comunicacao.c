@@ -1,18 +1,17 @@
 /*
- * task_comunicacao - grupo COMUNICAÇÃO: UART2 no conector J4 e monitor serial USB
+ * task_comunicacao - COMUNICAÇÃO: UART2 no conector J4 e monitor serial do USB
  *
- * UART J4 (TX = GPIO17 / pino 3, RX = GPIO16 / pino 4, 115200 8N1):
- *   1) Telemetria: a cada params->periodo_telemetria_ms uma linha CSV com o estado do
- *      jogo (abre num conversor USB-serial e plota no PC).
- *   2) Comandos de texto viram eventos para a task_jogo, como se fossem botões:
- *        FICHA  NIVEL  EIXO  GARRA  SOPRO  ZERAR  STATUS
- *      Ex.: um "moedeiro" de verdade ou outro ESP32 pode mandar FICHA pelo J4.
- *      SOPRO simula o sopro no DHT11 (para testar sem o sensor).
+ * Prioridade 1, núcleo 0. O ritmo vem da espera por bytes no J4 (até 50 ms por volta).
  *
- * Monitor USB (o printf de sempre): a cada params->periodo_monitor_ms uma linha de
- * estado (igual ao "Tempo | Movendo | Garra X Y | Distancia" do original) e, a cada
- * params->vezes_por_tabela linhas, a tabela das tasks (prioridade, núcleo, situação, pilha livre),
- * como a task_monitor do Exemplo 5.
+ * J4 (UART2, 115200 8N1):
+ *   - TELEMETRIA: uma linha CSV por segundo com o estado do jogo (abre no PC e plota);
+ *   - COMANDOS de texto: FICHA, NIVEL, EIXO, GARRA, SOPRO, ZERAR, STATUS. Eles viram
+ *     eventos na MESMA fila_eventos dos botões: para a task_jogo é como apertar um botão.
+ *
+ * Monitor USB (printf):
+ *   - uma linha de estado a cada 1 s;
+ *   - a cada 15 s, a TABELA DAS TASKS: prioridade, núcleo, situação e pilha livre,
+ *     mais as tasks criadas pelo próprio ESP-IDF. É a prova de que o RTOS está rodando.
  */
 #include <stdio.h>
 #include <string.h>
@@ -26,13 +25,16 @@
 #include "jogo.h"
 #include "placa.h"
 
-// ---------------- UART J4 ----------------
 
+// Envia um texto pelo J4
 static void enviar(const char *texto)
 {
     uart_ext_enviar(texto, strlen(texto));
 }
 
+// Linha CSV (valores separados por ';') com o estado do jogo, montada a partir de uma
+// cópia da struct. snprintf escreve no vetor sem passar do tamanho dele.
+// Também conta as linhas enviadas (aparece no MODO TESTE).
 static void enviar_status(bool cabecalho)
 {
     dados_compartilhados_t s;
@@ -55,7 +57,7 @@ static void enviar_status(bool cabecalho)
 }
 
 // Tabela de comandos: o texto, o evento que ele gera e uma ajuda curta.
-// STATUS não vira evento (responde aqui mesmo), por isso o evento dele é "nenhum".
+// STATUS não vira evento (responde aqui mesmo), por isso usa SEM_EVENTO.
 #define SEM_EVENTO ((tipo_evento_t)-1)
 typedef struct { const char *nome; tipo_evento_t evento; const char *ajuda; } comando_t;
 
@@ -70,6 +72,7 @@ static const comando_t comandos[] = {
 };
 #define QTD_COMANDOS (sizeof(comandos) / sizeof(comandos[0]))
 
+// Procura o comando na tabela; strcasecmp compara ignorando maiúsculas ("ficha" = "FICHA")
 static const comando_t *procurar_comando(const char *texto)
 {
     for (size_t i = 0; i < QTD_COMANDOS; i++) {
@@ -78,6 +81,10 @@ static const comando_t *procurar_comando(const char *texto)
     return NULL;
 }
 
+// Executa um comando recebido:
+//   desconhecido -> responde com a lista de comandos;
+//   STATUS       -> manda o CSV na hora;
+//   os outros    -> enviar_evento() na fila_eventos (a task_jogo trata como botão) e "OK".
 static void executar_comando(const char *texto)
 {
     const comando_t *c = procurar_comando(texto);
@@ -102,8 +109,8 @@ static void executar_comando(const char *texto)
     enviar("OK\r\n");
 }
 
-// Junta os bytes que chegam até formar uma palavra. Qualquer caractere que não seja
-// letra encerra a palavra (Enter, espaço, ';'...), então "FICHA\r\n" e "ficha " funcionam.
+// Leitor de palavras: os bytes chegam um a um. Letra vai sendo guardada no texto;
+// qualquer outro caractere (Enter, espaço, ';') FECHA a palavra e executa o comando.
 typedef struct { char texto[12]; uint8_t tam; } leitor_t;
 
 static void leitor_receber(leitor_t *l, char ch)
@@ -118,8 +125,8 @@ static void leitor_receber(leitor_t *l, char ch)
     l->tam = 0;
 }
 
-// ---------------- monitor USB ----------------
 
+// Traduz o estado de uma task do FreeRTOS (eTaskGetState) para texto
 static const char *situacao(TaskHandle_t h)
 {
     switch (eTaskGetState(h)) {
@@ -131,6 +138,12 @@ static const char *situacao(TaskHandle_t h)
     }
 }
 
+// Tabela das tasks no monitor serial:
+//   - total de tasks no chip (uxTaskGetNumberOfTasks) e memória livre;
+//   - para cada uma das 7: nome, prioridade, núcleo (xTaskGetCoreID), situação e
+//     pilha livre (uxTaskGetStackHighWaterMark: o mínimo que já sobrou; perto de 0 = pilha pequena);
+//   - no fim, as tasks do próprio ESP-IDF (IDLE de cada núcleo, ipc, esp_timer...),
+//     procuradas pelo nome. Por isso o total é maior que 7.
 static void imprimir_tabela_tasks(void)
 {
     TaskHandle_t *handles[] = {
@@ -157,6 +170,7 @@ static void imprimir_tabela_tasks(void)
     printf("\n\n");
 }
 
+// Linha de estado no monitor: jogando mostra tempo, eixo, posição e distância; fora do jogo, o resumo
 static void imprimir_linha_estado(void)
 {
     dados_compartilhados_t s;
@@ -175,6 +189,7 @@ static void imprimir_linha_estado(void)
     }
 }
 
+// Corpo da task: mensagem inicial e depois o laço de leitura, telemetria e monitor
 void task_comunicacao(void *pvParameters)
 {
     params_comunicacao_t *params = (params_comunicacao_t *)pvParameters;
@@ -187,12 +202,14 @@ void task_comunicacao(void *pvParameters)
     enviar_status(true);
 
     while (1) {
-        // Bloqueia no máximo espera_leitura_ms esperando bytes do J4
+        // Espera até 50 ms por bytes do J4 (a task DORME enquanto isso, liberando a CPU)
+        // e passa cada byte recebido para o leitor de palavras
         char buf[16];
         int lidos = uart_ext_receber(buf, sizeof(buf), params->espera_leitura_ms);
         for (int i = 0; i < lidos; i++) leitor_receber(&leitor, buf[i]);
 
         int64_t agora = agora_ms();
+        // Na hora certa: CSV no J4 (1 s), linha no monitor (1 s) e tabela de tasks (a cada 15 linhas)
         if (agora >= proxima_telemetria) {
             proxima_telemetria = agora + params->periodo_telemetria_ms;
             enviar_status(false);

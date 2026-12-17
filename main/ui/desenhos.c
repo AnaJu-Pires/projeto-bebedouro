@@ -32,6 +32,7 @@ static const uint8_t bmp_pelucias[PELUCIA_TIPOS][8] = {
     [PELUCIA_GATO]   = { 0x81, 0xC3, 0xFF, 0xDB, 0xFF, 0xE7, 0x7E, 0x3C },   // orelhas pontudas
 };
 
+// Pelúcia pequena (8x8) no campo
 void desenho_pelucia_mini(int cx, int cy, tipo_pelucia_t tipo, bool cor){
     oled_bitmap(cx - 4, cy - 4, bmp_pelucias[tipo % PELUCIA_TIPOS], 8, 8, cor);
 }
@@ -78,6 +79,7 @@ void desenho_monte(int x, int y, int largura){
 
 // ---------------- ícones ----------------
 
+// Ícones pequenos em bitmap (cada byte é uma coluna de 8 pixels)
 static const uint8_t bmp_vento[]  = { 0x0C, 0x12, 0x02, 0xFC, 0x00, 0xF8, 0x04, 0x18 };  // 7x8
 static const uint8_t bmp_trofeu[] = { 0xFE, 0xFE, 0xFE, 0x7C, 0x38, 0x10, 0x38, 0x7C };  // 7x8
 static const uint8_t bmp_raio[]   = { 0x18, 0x30, 0x60, 0xFC, 0x18, 0x30, 0x60, 0x40 };  // 6x8
@@ -100,10 +102,12 @@ static void bitmap_escala(int x, int y, const uint8_t *bmp, int largura, int alt
     }
 }
 
+// Pelúcia grande na tela de prêmio
 void desenho_pelucia_grande(int cx, int cy, tipo_pelucia_t tipo, int escala){
     bitmap_escala(cx - 4 * escala, cy - 4 * escala, bmp_pelucias[tipo % PELUCIA_TIPOS], 8, 8, escala);
 }
 
+// Ficha/moeda
 void desenho_moeda(int cx, int cy, int r){
     oled_circulo_cheio(cx, cy, r, false);
     oled_circulo(cx, cy, r, true);
