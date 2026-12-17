@@ -1,24 +1,35 @@
-// jogo.c - só as regras do jogo (contas), sem RTOS e sem pino. A task_jogo chama daqui.
+/*
+ * jogo.c - REGRAS do jogo de garra (só contas: sem FreeRTOS e sem hardware)
+ *
+ * Funções "puras": recebem valores e devolvem um resultado. Como não dependem de
+ * pino nem de task, dá para testar no PC. A task_jogo chama estas funções para
+ * sortear as pelúcias, medir distâncias, avaliar a pegada, calcular pontos,
+ * transformar o POT em velocidade (joystick) e definir o ritmo do radar.
+ */
 #include <math.h>
 #include "jogo.h"
 
+// Nome do nível em texto (para tela e monitor)
 const char *jogo_nome_dificuldade(dificuldade_t dif)
 {
     static const char *nomes[DIF_QTD] = { "FACIL", "NORMAL", "DIFICIL" };
     return dif < DIF_QTD ? nomes[dif] : "?";
 }
 
+// Quantas pelúcias o nível tem (consulta numa tabela)
 int jogo_qtd_pelucias(dificuldade_t dif)
 {
     static const int qtd[DIF_QTD] = { PELUCIAS_FACIL, PELUCIAS_NORMAL, PELUCIAS_DIFICIL };
     return qtd[dif];
 }
 
+// No difícil as pelúcias ficam escondidas na tela e o LED verde vira radar
 bool jogo_pelucias_escondidas(dificuldade_t dif)
 {
     return dif == DIF_DIFICIL;
 }
 
+// Duração da partida: 30 s no fácil/normal, 45 s no difícil
 int jogo_tempo_partida_s(dificuldade_t dif)
 {
     static const int tempo[DIF_QTD] = { TEMPO_PARTIDA_FACIL_S, TEMPO_PARTIDA_NORMAL_S,
@@ -26,12 +37,15 @@ int jogo_tempo_partida_s(dificuldade_t dif)
     return tempo[dif];
 }
 
+// Número aleatório entre min e max. O gerador vem por parâmetro
+// (na placa é o esp_random, o gerador de hardware do ESP32)
 static int sortear_entre(int min, int max, gerador_aleatorio_t aleatorio)
 {
     return min + (int)(aleatorio() % (uint32_t)(max - min + 1));
 }
 
-// sorteia onde cada pelúcia fica, tentando não deixar uma em cima da outra
+// Sorteia a posição de cada pelúcia: tenta até 30 vezes achar um lugar longe das
+// que já foram colocadas (distância por Pitágoras) e sorteia o desenho de cada uma
 void jogo_sortear_pelucias(pelucia_t *pelucias, int qtd, gerador_aleatorio_t aleatorio)
 {
     for (int i = 0; i < qtd; i++) {
@@ -50,7 +64,9 @@ void jogo_sortear_pelucias(pelucia_t *pelucias, int qtd, gerador_aleatorio_t ale
     }
 }
 
-// qual pelúcia está mais perto da garra (e a distância)
+// Acha a pelúcia mais perto da garra e devolve a distância.
+// por_eixo = true (difícil): usa o PIOR eixo, max(|dx|, |dy|), então os dois eixos
+// precisam estar dentro da margem (regra do original). Senão: linha reta.
 int jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, bool por_eixo,
                     float *distancia)
 {
@@ -70,7 +86,7 @@ int jogo_mais_perto(const pelucia_t *pelucias, int qtd, float x, float y, bool p
     return melhor;
 }
 
-// margem de acerto do nível; com turbo fica maior
+// Margem de acerto do nível; com turbo, multiplicada por 1,5
 float jogo_margem(dificuldade_t dif, bool turbo)
 {
     static const int margem[DIF_QTD] = { MARGEM_FACIL, MARGEM_NORMAL, MARGEM_DIFICIL };
@@ -78,7 +94,7 @@ float jogo_margem(dificuldade_t dif, bool turbo)
     return turbo ? m * TURBO_MARGEM_X10 / 10.0f : m;
 }
 
-// dentro da margem = firme, até o dobro = raspão, longe = errou
+// Avalia a pegada: dentro da margem = FIRME, até o dobro = RASPÃO, mais longe = ERROU
 pegada_t jogo_avaliar_pegada(float distancia, float margem)
 {
     if (distancia <= margem)        return PEGADA_FIRME;
@@ -86,7 +102,7 @@ pegada_t jogo_avaliar_pegada(float distancia, float margem)
     return PEGADA_ERROU;
 }
 
-// chance (%) da pelúcia cair na subida; turbo deixa a firme sem escorregar
+// Chance (%) da pelúcia escorregar na subida; com turbo, a pegada firme nunca escorrega
 int jogo_chance_escorregar(dificuldade_t dif, pegada_t pegada, bool turbo)
 {
     static const int firme[DIF_QTD]  = { ESCORREGA_FIRME_FACIL, ESCORREGA_FIRME_NORMAL,
@@ -100,14 +116,17 @@ int jogo_chance_escorregar(dificuldade_t dif, pegada_t pegada, bool turbo)
     }
 }
 
-// pontos = valor do nível + bônus pelo tempo que sobrou
+// Pontos = valor do nível (fácil 100, normal 200, difícil 300) + 5 por segundo que sobrou
 uint32_t jogo_pontos(dificuldade_t dif, int segundos_restantes)
 {
     if (segundos_restantes < 0) segundos_restantes = 0;
     return (uint32_t)(PONTOS_POR_NIVEL * ((int)dif + 1) + PONTOS_POR_SEGUNDO * segundos_restantes);
 }
 
-// POT vira joystick: meio parado, quanto mais gira mais rápido anda
+// POT como JOYSTICK de velocidade:
+//   desvio = quanto o POT está longe do meio (-50 a +50);
+//   dentro da zona morta -> 0 (garra parada);
+//   fora dela -> velocidade cresce de vel_min até vel_max conforme gira; o sinal é o sentido.
 float jogo_velocidade_joystick(int pot_pct, int zona_morta, float vel_min, float vel_max)
 {
     float desvio = (float)pot_pct - 50.0f;            // -50..+50 em volta do meio
@@ -119,7 +138,8 @@ float jogo_velocidade_joystick(int pot_pct, int zona_morta, float vel_min, float
     return desvio > 0 ? v : -v;
 }
 
-// anda a garra no eixo sem passar das bordas (0 a 100)
+// Anda a garra: novo = atual + velocidade x tempo, preso entre 0 e 100 (bordas).
+// A velocidade REAL é 0 quando bate no fim do trilho (aí o motor não é acionado).
 float jogo_andar_eixo(float atual, float velocidade, float dt_s, float *velocidade_real)
 {
     float novo = atual + velocidade * dt_s;

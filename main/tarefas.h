@@ -24,6 +24,7 @@
 #include "freertos/task.h"
 
 // ---------------- configuração de criação de uma task ----------------
+// Uma linha da tabela tarefas[] do main.c: tudo que o xTaskCreatePinnedToCore precisa.
 typedef struct {
     TaskFunction_t funcao;        // função da task
     const char    *nome;          // nome (aparece no monitor serial)
@@ -35,6 +36,8 @@ typedef struct {
 } config_tarefa_t;
 
 // ---------------- parâmetros passados no pvParameters ----------------
+// Cada task recebe um ponteiro para a sua struct e converte o void* de volta no início:
+//     params_entradas_t *params = (params_entradas_t *)pvParameters;
 typedef struct {
     uint32_t periodo_ms;          // varredura dos botões e da DIP
     uint32_t debounce_ms;
@@ -79,6 +82,8 @@ typedef struct {
 } params_comunicacao_t;
 
 // ---------------- handles (definidos em main.c) ----------------
+// extern: as variáveis existem em main.c e ficam visíveis para maquina.c (suspender/retomar)
+// e para task_comunicacao.c (tabela de tasks no monitor).
 extern TaskHandle_t handle_task_entradas;
 extern TaskHandle_t handle_task_jogo;
 extern TaskHandle_t handle_task_ambiente;
@@ -101,6 +106,7 @@ static inline void esperar_proximo_periodo(TickType_t *ultimo_acordar, uint32_t 
 }
 
 // ---------------- tasks ----------------
+// Toda task do FreeRTOS tem este formato: recebe um void* e nunca retorna (laço infinito).
 void task_entradas(void *pvParameters);
 void task_jogo(void *pvParameters);
 void task_ambiente(void *pvParameters);

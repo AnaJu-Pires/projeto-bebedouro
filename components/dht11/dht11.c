@@ -1,6 +1,16 @@
-// dht11.c - driver do DHT11 feito por nós (o ESP-IDF não tem um pronto).
-// Protocolo de 1 fio: puxo a linha 20 ms para 0, o sensor responde e manda 40 bits.
-// Bit 0 = ~27 us em 1, bit 1 = ~70 us em 1. O 5º byte é o checksum.
+/*
+ * dht11.c - driver do sensor DHT11, implementado a partir do DATASHEET
+ *
+ * O ESP-IDF não tem driver pronto para o DHT11, então o protocolo de 1 fio foi feito
+ * por software (bit-bang), medindo a largura dos pulsos:
+ *   1) o ESP32 puxa a linha para 0 por >= 18 ms (sinal de início) e solta;
+ *   2) o sensor responde: ~80 us em 0 e ~80 us em 1;
+ *   3) vêm 40 bits: cada bit começa com ~50 us em 0; depois, o tempo em 1 diz o valor:
+ *      26-28 us = bit 0, ~70 us = bit 1;
+ *   4) 5 bytes: umidade, decimal da umidade, temperatura, decimal da temperatura e
+ *      checksum (soma dos 4 primeiros).
+ * O pino trabalha em dreno aberto com o pull-up externo R1 (4k7).
+ */
 #include <stdbool.h>
 #include <stdint.h>
 #include "dht11.h"
@@ -10,9 +20,12 @@
 #include "esp_timer.h"
 #include "rom/ets_sys.h"
 
+// "Trava" da seção crítica. No ESP32 (2 núcleos) ela é um spinlock: enquanto está
+// pega, este núcleo não atende interrupções nem troca de task.
 static portMUX_TYPE s_dht_mux = portMUX_INITIALIZER_UNLOCKED;
 
-// espera a linha mudar e devolve quanto tempo (us) ficou no nível (-1 = sensor não respondeu)
+// Fica olhando o pino enquanto ele estiver em "nivel" e devolve QUANTO TEMPO (us)
+// ficou nele. Se passar de timeout_us, devolve -1 (o sensor não respondeu).
 static int esperar_nivel_mudar(int nivel, int timeout_us){
     int64_t inicio = esp_timer_get_time();
     while (gpio_get_level(PINO_DHT11) == nivel) {
@@ -23,6 +36,8 @@ static int esperar_nivel_mudar(int nivel, int timeout_us){
     return (int)(esp_timer_get_time() - inicio);
 }
 
+// Configura o pino 25 em DRENO ABERTO: o ESP32 só puxa para 0 ou solta a linha, e quem
+// leva a 1 é o pull-up. Assim o mesmo fio serve para falar e para ouvir.
 esp_err_t dht11_configurar(void){
     gpio_config_t dht_conf = {
         .pin_bit_mask = (1ULL << PINO_DHT11),
@@ -36,6 +51,8 @@ esp_err_t dht11_configurar(void){
     return err;
 }
 
+// Faz uma leitura completa. Devolve ESP_OK, ESP_ERR_TIMEOUT (sensor não respondeu)
+// ou ESP_ERR_INVALID_CRC (checksum errado: algum bit chegou trocado).
 esp_err_t dht11_ler(int *temperatura_c, int *umidade_pct){
     uint8_t dados[5] = {0};
     bool falhou = false;
@@ -56,6 +73,8 @@ esp_err_t dht11_ler(int *temperatura_c, int *umidade_pct){
         falhou = true;
     }
 
+    // Lê os 40 bits. i / 8 diz em qual dos 5 bytes o bit entra; "<<= 1" abre espaço
+    // e "|= 1" coloca o 1 quando o pulso em nível alto passou de 40 us
     for (int i = 0; i < 40 && !falhou; i++) {
         if (esperar_nivel_mudar(0, 80) < 0) {          // ~50 us em 0
             falhou = true;
@@ -71,6 +90,7 @@ esp_err_t dht11_ler(int *temperatura_c, int *umidade_pct){
             dados[i / 8] |= 1;
         }
     }
+    // Fim da parte crítica: interrupções e trocas de task voltam ao normal
     portEXIT_CRITICAL(&s_dht_mux);
 
     if (falhou) {
@@ -81,6 +101,7 @@ esp_err_t dht11_ler(int *temperatura_c, int *umidade_pct){
     if (soma != dados[4]) {
         return ESP_ERR_INVALID_CRC;
     }
+    // Byte 0 = umidade, byte 2 = temperatura (os decimais do DHT11 são sempre zero)
     *umidade_pct   = dados[0];
     *temperatura_c = dados[2];
     return ESP_OK;

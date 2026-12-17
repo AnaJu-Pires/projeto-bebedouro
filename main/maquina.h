@@ -21,6 +21,7 @@
 #include "jogo.h"
 
 // ---------------- estados da máquina (FSM da task_jogo) ----------------
+// A task_jogo é uma máquina de estados: o mesmo botão faz coisas diferentes em cada estado.
 typedef enum {
     ESTADO_DESLIGADO = 0,   // chave DIP em OFF: saídas desligadas, task_atuadores suspensa
     ESTADO_STANDBY,         // "insira a ficha": escolhe dificuldade (igual ao original)
@@ -31,7 +32,8 @@ typedef enum {
     ESTADO_TESTE,           // MODO TESTE do fliperama (BT1 segurado no standby)
 } estado_sistema_t;
 
-// Sub-estados do ESTADO_GARRA (cada um dura um tempo fixo, sem delay bloqueante)
+// Sub-estados do ESTADO_GARRA. Cada fase dura um tempo fixo e a troca é feita pelo
+// relógio (agora - fase_desde_ms), sem delay bloqueante: as outras tasks continuam rodando.
 typedef enum {
     FASE_DESCENDO = 0,
     FASE_FECHANDO,
@@ -52,6 +54,7 @@ typedef enum {
 #define TESTE_PASSOS 6      // vermelho, verde, azul, buzzer, relé, motor
 
 // ---------------- eventos para a task_jogo (fila com struct, Exemplo 8) ----------------
+// Tudo que "acontece uma vez" e não pode se perder vira um evento na fila_eventos.
 typedef enum {
     EVT_BT1_CLIQUE,         // standby: ficha | jogando: troca eixo
     EVT_BT1_LONGO,          // standby: entra no MODO TESTE (no teste: sai)
@@ -66,8 +69,10 @@ typedef enum {
     EVT_CMD_ZERAR,          // apaga os recordes da NVS
 } tipo_evento_t;
 
+// De onde veio o evento: botões da placa ou comando de texto pelo J4
 typedef enum { ORIGEM_BOTOES = 0, ORIGEM_UART } origem_evento_t;
 
+// O item da fila_eventos: o que aconteceu, de onde veio e quando
 typedef struct {
     tipo_evento_t   tipo;
     origem_evento_t origem;
@@ -75,6 +80,8 @@ typedef struct {
 } evento_t;
 
 // ---------------- leitura do DHT11 (fila com struct) ----------------
+// O item da fila_dht. Vai tudo junto numa struct para o jogo nunca misturar valores
+// de leituras diferentes (temperatura de uma, umidade de outra).
 typedef struct {
     bool     valida;
     int      temperatura_c;
@@ -88,6 +95,7 @@ typedef struct {
 } leitura_dht_t;
 
 // ---------------- sons do buzzer ATIVO (partituras de bipes) ----------------
+// O item da fila_sons: só o número do som. A partitura de cada um fica na task_sinalizacao.
 typedef enum {
     SOM_CLIQUE,
     SOM_LIGAR,
@@ -107,6 +115,7 @@ typedef enum {
 } som_t;
 
 // ---------------- recordes (gravados na NVS) ----------------
+// Placar que continua salvo depois de desligar a placa (memória flash).
 typedef struct {
     uint32_t partidas;
     uint32_t premios;
@@ -115,6 +124,10 @@ typedef struct {
 } recordes_t;
 
 // ---------------- estrutura compartilhada (protegida por mutex_sistema) ----------------
+// Tudo que as tasks precisam saber umas das outras. Está dividida em blocos pela task
+// DONA: só a dona escreve naqueles campos, as outras apenas leem (sempre com o mutex).
+// Os pedidos motor_pedido_pct e garra_fechada são escritos pelo jogo e EXECUTADOS pela
+// task_atuadores: o jogo decide, os atuadores aplicam no hardware.
 typedef struct {
     // ===== task_jogo =====
     estado_sistema_t estado;
@@ -180,7 +193,9 @@ typedef struct {
     uint32_t uart_comandos;
 } dados_compartilhados_t;
 
-// Recursos do RTOS (criados em criar_recursos_rtos(), antes das tasks)
+// Recursos do RTOS (criados em criar_recursos_rtos(), antes das tasks).
+// "extern" avisa que as variáveis existem em maquina.c; assim todo arquivo que inclui
+// este .h consegue usar a mesma struct, o mesmo mutex e as mesmas filas.
 extern dados_compartilhados_t sistema;
 extern SemaphoreHandle_t      mutex_sistema;
 extern QueueHandle_t          fila_eventos;
